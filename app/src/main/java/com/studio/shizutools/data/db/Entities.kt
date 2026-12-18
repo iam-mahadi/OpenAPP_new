@@ -1,0 +1,30 @@
+package com.studio.shizutools.data.db
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "app_entities")
+data class AppEntity(
+    @PrimaryKey val packageName: String,
+    val appName: String,
+    val isFrozen: Boolean = false,
+    val isPinned: Boolean = false,
+    val isSystemApp: Boolean = false,
+    val versionName: String = "1.0",
+    val lastUpdated: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "pinned_apps")
+data class PinnedAppEntity(
+    @PrimaryKey val packageName: String,
+    val pinnedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "freeze_history")
+data class FreezeHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val packageName: String,
+    val appName: String,
+    val action: String, // "FREEZE", "UNFREEZE", "TEMP_LAUNCH"
+    val timestamp: Long = System.currentTimeMillis()
+)

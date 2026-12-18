@@ -1,0 +1,8 @@
+{
+  "name": "Open App",
+  "description": "Quickly access and launch your pinned apps in a sleek floating window",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

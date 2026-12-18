@@ -1,0 +1,226 @@
+package com.studio.shizutools.ui.home
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.studio.shizutools.data.preferences.UserPreferencesRepository
+import com.studio.shizutools.data.preferences.UserSettings
+import com.studio.shizutools.data.repository.AppInfo
+import com.studio.shizutools.data.repository.AppManagerRepository
+import com.studio.shizutools.service.TempLaunchService
+import com.studio.shizutools.shizuku.ShizukuManager
+import com.studio.shizutools.util.DeviceInfo
+import com.studio.shizutools.util.DeviceInfoProvider
+import com.studio.shizutools.util.ShortcutHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class AdbTerminalResult(
+    val command: String,
+    val success: Boolean,
+    val output: String,
+    val error: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class HomeUiState(
+    val deviceInfo: DeviceInfo? = null,
+    val isShizukuRunning: Boolean = false,
+    val hasShizukuPermission: Boolean = false,
+    val pinnedApps: List<AppInfo> = emptyList(),
+    val totalFrozenAppsCount: Int = 0,
+    val totalFreezeActionsCount: Int = 0,
+    val estimatedRamSavedMb: Int = 0,
+    val activeTempLaunchPkg: String? = null,
+    val remainingSeconds: Int = 0,
+    val isLoading: Boolean = true,
+    val userSettings: UserSettings = UserSettings()
+)
+
+class HomeViewModel(
+    private val context: Context,
+    private val repository: AppManagerRepository,
+    private val preferencesRepository: UserPreferencesRepository
+) : ViewModel() {
+
+    private val _terminalResult = MutableStateFlow<AdbTerminalResult?>(null)
+    val terminalResult: StateFlow<AdbTerminalResult?> = _terminalResult.asStateFlow()
+
+    private val _isExecutingCommand = MutableStateFlow(false)
+    val isExecutingCommand: StateFlow<Boolean> = _isExecutingCommand.asStateFlow()
+
+    private val _deviceInfo = MutableStateFlow<DeviceInfo?>(null)
+    val deviceInfo: StateFlow<DeviceInfo?> = _deviceInfo.asStateFlow()
+
+    private val _allApps = MutableStateFlow<List<AppInfo>>(emptyList())
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        _deviceInfo,
+        ShizukuManager.isServiceRunning,
+        ShizukuManager.hasPermission,
+        _allApps,
+        repository.pinnedAppsFlow,
+        repository.totalFreezeCount,
+        TempLaunchService.activeTempPackage,
+        TempLaunchService.remainingSeconds,
+        preferencesRepository.userSettingsFlow
+    ) { args: Array<Any?> ->
+        val devInfo = args[0] as DeviceInfo?
+        val shizukuRunning = args[1] as Boolean
+        val shizukuPerm = args[2] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val appsList = args[3] as List<AppInfo>
+        @Suppress("UNCHECKED_CAST")
+        val pinnedAppsList = args[4] as List<AppInfo>
+        val freezeCount = args[5] as Int
+        val tempPkg = args[6] as String?
+        val remSecs = args[7] as Int
+        val settings = args[8] as UserSettings
+
+        val frozenAppsCount = appsList.count { it.isFrozen }
+        val ramSaved = frozenAppsCount * 145 // ~145MB saved per frozen app estimate
+
+        HomeUiState(
+            deviceInfo = devInfo,
+            isShizukuRunning = shizukuRunning,
+            hasShizukuPermission = shizukuPerm,
+            pinnedApps = pinnedAppsList,
+            totalFrozenAppsCount = frozenAppsCount,
+            totalFreezeActionsCount = freezeCount,
+            estimatedRamSavedMb = ramSaved,
+            activeTempLaunchPkg = tempPkg,
+            remainingSeconds = remSecs,
+            isLoading = appsList.isEmpty() && pinnedAppsList.isEmpty(),
+            userSettings = settings
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = HomeUiState()
+    )
+
+    init {
+        loadDeviceInfo()
+        loadAppsAndPreloadCache()
+    }
+
+    fun refresh() {
+        viewModelScope.launch(Dispatchers.IO) {
+            loadDeviceInfo()
+            loadAppsAndPreloadCache()
+            ShizukuManager.checkStatus()
+        }
+    }
+
+    private fun loadDeviceInfo() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _deviceInfo.value = DeviceInfoProvider.getDeviceInfo(context)
+        }
+    }
+
+    private fun loadAppsAndPreloadCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.initAndPreloadAppsCache()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.cachedAppsFlow.collect { appsWithState ->
+                _allApps.value = appsWithState
+            }
+        }
+    }
+
+    fun requestShizukuPermission() {
+        ShizukuManager.requestPermission()
+    }
+
+    fun launchTemporaryMode(appInfo: AppInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val settings = uiState.value.userSettings
+            TempLaunchService.startService(
+                context = context,
+                packageName = appInfo.packageName,
+                timeoutMinutes = settings.timeoutMinutes,
+                autoFreezeRecent = settings.autoDisableOnRecentClear
+            )
+            repository.recordTempLaunch(appInfo.packageName, appInfo.appName)
+        }
+    }
+
+    fun freezeNow() {
+        TempLaunchService.freezeNow(context)
+    }
+
+    fun extendTempTime(minutes: Int = 5) {
+        TempLaunchService.extendTime(context, minutes)
+    }
+
+    fun createHomeShortcut(appInfo: AppInfo): Boolean {
+        val settings = uiState.value.userSettings
+        return ShortcutHelper.createHomeShortcut(
+            context = context,
+            packageName = appInfo.packageName,
+            appName = appInfo.appName,
+            appIcon = appInfo.icon,
+            timeoutMinutes = settings.timeoutMinutes
+        )
+    }
+
+    fun createPinnedFolderShortcut(): Boolean {
+        return ShortcutHelper.createPinnedFolderShortcut(context)
+    }
+
+    fun togglePin(appInfo: AppInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.togglePinApp(appInfo.packageName, appInfo.isPinned)
+        }
+    }
+
+    fun addCustomAdbCommand(command: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.addCustomAdbCommand(command)
+        }
+    }
+
+    fun removeCustomAdbCommand(command: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.removeCustomAdbCommand(command)
+        }
+    }
+
+    fun executeTerminalCommand(command: String) {
+        if (command.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isExecutingCommand.value = true
+            val res = ShizukuManager.executeAdbCommand(command.trim())
+            _terminalResult.value = AdbTerminalResult(
+                command = command.trim(),
+                success = res.success,
+                output = res.output,
+                error = res.error
+            )
+            _isExecutingCommand.value = false
+        }
+    }
+
+    fun clearTerminalResult() {
+        _terminalResult.value = null
+    }
+
+    class Factory(
+        private val context: Context,
+        private val repository: AppManagerRepository,
+        private val preferencesRepository: UserPreferencesRepository
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return HomeViewModel(context, repository, preferencesRepository) as T
+        }
+    }
+}
