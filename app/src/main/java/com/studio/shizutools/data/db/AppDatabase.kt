@@ -48,7 +48,7 @@ interface AppDao {
 
 @Dao
 interface PinnedAppDao {
-    @Query("SELECT * FROM pinned_apps ORDER BY pinnedAt DESC")
+    @Query("SELECT * FROM pinned_apps ORDER BY displayOrder ASC, pinnedAt DESC")
     fun getAllPinnedApps(): Flow<List<PinnedAppEntity>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM pinned_apps WHERE packageName = :packageName)")
@@ -60,11 +60,21 @@ interface PinnedAppDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllPinned(apps: List<PinnedAppEntity>)
 
+    @Query("UPDATE pinned_apps SET displayOrder = :order WHERE packageName = :packageName")
+    suspend fun updateDisplayOrder(packageName: String, order: Int)
+
     @Query("DELETE FROM pinned_apps WHERE packageName = :packageName")
     suspend fun deletePinned(packageName: String)
 
     @Query("DELETE FROM pinned_apps")
     suspend fun clearAllPinned()
+
+    @androidx.room.Transaction
+    suspend fun updateDisplayOrders(orders: List<Pair<String, Int>>) {
+        orders.forEach { (pkg, order) ->
+            updateDisplayOrder(pkg, order)
+        }
+    }
 }
 
 @Dao
@@ -87,7 +97,7 @@ interface FreezeHistoryDao {
 
 @Database(
     entities = [AppEntity::class, PinnedAppEntity::class, FreezeHistoryEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

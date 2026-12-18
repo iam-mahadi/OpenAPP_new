@@ -61,6 +61,8 @@ class HomeViewModel(
 
     private val _allApps = MutableStateFlow<List<AppInfo>>(emptyList())
 
+    private val _customPinnedAppsOrder = MutableStateFlow<List<AppInfo>?>(null)
+
     val uiState: StateFlow<HomeUiState> = combine(
         _deviceInfo,
         ShizukuManager.isServiceRunning,
@@ -70,7 +72,8 @@ class HomeViewModel(
         repository.totalFreezeCount,
         TempLaunchService.activeTempPackage,
         TempLaunchService.remainingSeconds,
-        preferencesRepository.userSettingsFlow
+        preferencesRepository.userSettingsFlow,
+        _customPinnedAppsOrder
     ) { args: Array<Any?> ->
         val devInfo = args[0] as DeviceInfo?
         val shizukuRunning = args[1] as Boolean
@@ -78,11 +81,15 @@ class HomeViewModel(
         @Suppress("UNCHECKED_CAST")
         val appsList = args[3] as List<AppInfo>
         @Suppress("UNCHECKED_CAST")
-        val pinnedAppsList = args[4] as List<AppInfo>
+        val dbPinnedList = args[4] as List<AppInfo>
         val freezeCount = args[5] as Int
         val tempPkg = args[6] as String?
         val remSecs = args[7] as Int
         val settings = args[8] as UserSettings
+        @Suppress("UNCHECKED_CAST")
+        val customOrderList = args[9] as List<AppInfo>?
+
+        val pinnedAppsList = customOrderList ?: dbPinnedList
 
         val frozenAppsCount = appsList.count { it.isFrozen }
         val ramSaved = frozenAppsCount * 145 // ~145MB saved per frozen app estimate
@@ -179,6 +186,18 @@ class HomeViewModel(
     fun togglePin(appInfo: AppInfo) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.togglePinApp(appInfo.packageName, appInfo.isPinned)
+        }
+    }
+
+    fun movePinnedApp(fromIndex: Int, toIndex: Int) {
+        val currentList = uiState.value.pinnedApps.toMutableList()
+        if (fromIndex in currentList.indices && toIndex in currentList.indices && fromIndex != toIndex) {
+            val item = currentList.removeAt(fromIndex)
+            currentList.add(toIndex, item)
+            _customPinnedAppsOrder.value = currentList
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.updatePinnedAppsOrder(currentList.map { it.packageName })
+            }
         }
     }
 

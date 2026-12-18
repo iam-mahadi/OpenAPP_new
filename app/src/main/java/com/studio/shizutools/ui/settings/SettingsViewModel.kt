@@ -164,6 +164,48 @@ class SettingsViewModel(
         }
     }
 
+    fun setFloatingThemePreset(presetId: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingThemePreset(presetId)
+        }
+    }
+
+    fun setFloatingCustomBgColor(colorLong: Long) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingCustomBgColor(colorLong)
+        }
+    }
+
+    fun setFloatingBgOpacity(opacity: Float) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingBgOpacity(opacity)
+        }
+    }
+
+    fun setFloatingScrimDim(dim: Float) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingScrimDim(dim)
+        }
+    }
+
+    fun setFloatingWindowWidth(widthDp: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingWindowWidth(widthDp)
+        }
+    }
+
+    fun setFloatingIconScale(scaleDp: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingIconScale(scaleDp)
+        }
+    }
+
+    fun setFloatingGridColumns(columns: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingGridColumns(columns)
+        }
+    }
+
     class Factory(
         private val preferencesRepository: UserPreferencesRepository,
         private val freezeHistoryDao: FreezeHistoryDao

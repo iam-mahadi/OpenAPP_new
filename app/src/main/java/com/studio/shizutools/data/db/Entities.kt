@@ -17,7 +17,8 @@ data class AppEntity(
 @Entity(tableName = "pinned_apps")
 data class PinnedAppEntity(
     @PrimaryKey val packageName: String,
-    val pinnedAt: Long = System.currentTimeMillis()
+    val pinnedAt: Long = System.currentTimeMillis(),
+    val displayOrder: Int = 0
 )
 
 @Entity(tableName = "freeze_history")

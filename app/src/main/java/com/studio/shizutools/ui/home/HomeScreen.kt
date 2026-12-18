@@ -18,9 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
@@ -77,8 +84,13 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
     var showShizukuGuide by remember { mutableStateOf(false) }
+    var draggingPackage by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableStateOf(0f) }
+    val itemThresholdPx = remember(density) { with(density) { 110.dp.toPx() } }
 
     if (showShizukuGuide) {
         ShizukuGuideDialog(
@@ -244,8 +256,57 @@ fun HomeScreen(
                     key = { it.packageName },
                     contentType = { "PinnedAppItem" }
                 ) { appInfo ->
+                    val isDraggingThis = draggingPackage == appInfo.packageName
+
+                    val dragModifier = Modifier
+                        .pointerInput(appInfo.packageName) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingPackage = appInfo.packageName
+                                    dragOffsetY = 0f
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetY += dragAmount.y
+                                    val currentList = uiState.pinnedApps
+                                    val currentIndex = currentList.indexOfFirst { it.packageName == draggingPackage }
+                                    if (currentIndex != -1) {
+                                        if (dragOffsetY > itemThresholdPx && currentIndex < currentList.size - 1) {
+                                            viewModel.movePinnedApp(currentIndex, currentIndex + 1)
+                                            dragOffsetY -= itemThresholdPx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (dragOffsetY < -itemThresholdPx && currentIndex > 0) {
+                                            viewModel.movePinnedApp(currentIndex, currentIndex - 1)
+                                            dragOffsetY += itemThresholdPx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    draggingPackage = null
+                                    dragOffsetY = 0f
+                                },
+                                onDragCancel = {
+                                    draggingPackage = null
+                                    dragOffsetY = 0f
+                                }
+                            )
+                        }
+                        .graphicsLayer {
+                            if (isDraggingThis) {
+                                translationY = dragOffsetY
+                                shadowElevation = 24f
+                                scaleX = 1.03f
+                                scaleY = 1.03f
+                            }
+                        }
+                        .zIndex(if (isDraggingThis) 2f else 0f)
+
                     PinnedAppCard(
                         appInfo = appInfo,
+                        isDragging = isDraggingThis,
+                        dragModifier = dragModifier,
                         onTempLaunch = { viewModel.launchTemporaryMode(appInfo) },
                         onCreateShortcut = {
                             val created = viewModel.createHomeShortcut(appInfo)

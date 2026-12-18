@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
@@ -523,7 +524,23 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. General & Preferences
+            // 5. Floating Window Appearance & Customization Studio
+            item {
+                SectionHeader(title = "Floating Window Appearance", icon = Icons.Default.Layers)
+
+                FloatingThemeSettingsCard(
+                    settings = settings,
+                    onPresetSelected = { viewModel.setFloatingThemePreset(it) },
+                    onCustomBgColorSelected = { viewModel.setFloatingCustomBgColor(it) },
+                    onOpacityChanged = { viewModel.setFloatingBgOpacity(it) },
+                    onScrimDimChanged = { viewModel.setFloatingScrimDim(it) },
+                    onWindowWidthChanged = { viewModel.setFloatingWindowWidth(it) },
+                    onIconScaleChanged = { viewModel.setFloatingIconScale(it) },
+                    onGridColumnsChanged = { viewModel.setFloatingGridColumns(it) }
+                )
+            }
+
+            // 6. General & Preferences
             item {
                 SectionHeader(title = "General", icon = Icons.Default.Palette)
 

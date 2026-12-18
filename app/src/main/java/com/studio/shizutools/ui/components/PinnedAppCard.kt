@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import com.studio.shizutools.ui.theme.FrozenBadgeBg
 import com.studio.shizutools.ui.theme.FrozenBadgeText
 import com.studio.shizutools.util.AppIconCache
 
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.IconButton
 
@@ -62,6 +64,8 @@ fun PinnedAppCard(
     onTempLaunch: () -> Unit,
     onCreateShortcut: () -> Unit,
     onUnpin: (() -> Unit)? = null,
+    isDragging: Boolean = false,
+    dragModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -70,22 +74,21 @@ fun PinnedAppCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(
-                onClick = { },
-                onLongClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
-                    clipboard.setPrimaryClip(clip)
-                    Toast.makeText(context, "Package name copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
-                }
-            )
+            .then(dragModifier)
             .testTag("pinned_app_card_${appInfo.packageName}"),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = if (isDragging) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        border = BorderStroke(
+            if (isDragging) 2.dp else 1.dp,
+            if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+        ),
         shape = RoundedCornerShape(20.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 10.dp else 0.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -138,7 +141,13 @@ fun PinnedAppCard(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
+                            clipboard.setPrimaryClip(clip)
+                            Toast.makeText(context, "Copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
+                        }
                     )
                 }
 
@@ -179,6 +188,14 @@ fun PinnedAppCard(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.DragHandle,
+                    contentDescription = "Long press card to drag and reorder",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))

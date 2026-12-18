@@ -61,6 +61,7 @@ object BackupManager {
                     val item = JSONObject().apply {
                         put("packageName", pinned.packageName)
                         put("pinnedAt", pinned.pinnedAt)
+                        put("displayOrder", pinned.displayOrder)
                     }
                     pinnedArray.put(item)
                 }
@@ -177,7 +178,8 @@ object BackupManager {
                     val item = pinnedArray.getJSONObject(i)
                     val pkg = item.getString("packageName")
                     val pinnedAt = item.optLong("pinnedAt", System.currentTimeMillis())
-                    pinnedEntities.add(PinnedAppEntity(packageName = pkg, pinnedAt = pinnedAt))
+                    val order = item.optInt("displayOrder", i)
+                    pinnedEntities.add(PinnedAppEntity(packageName = pkg, pinnedAt = pinnedAt, displayOrder = order))
                     // Mark as pinned in main app table as well
                     db.appDao().updatePinState(pkg, true)
                 }

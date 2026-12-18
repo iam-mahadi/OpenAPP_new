@@ -268,9 +268,18 @@ class AppManagerRepository(
             pinnedAppDao.deletePinned(packageName)
             appDao.updatePinState(packageName, false)
         } else {
-            pinnedAppDao.insertPinned(PinnedAppEntity(packageName = packageName))
+            val currentPinned = pinnedAppDao.getAllPinnedApps().first()
+            val nextOrder = (currentPinned.maxOfOrNull { it.displayOrder } ?: -1) + 1
+            pinnedAppDao.insertPinned(PinnedAppEntity(packageName = packageName, displayOrder = nextOrder))
             appDao.updatePinState(packageName, true)
         }
+    }
+
+    suspend fun updatePinnedAppsOrder(orderedPackages: List<String>) = withContext(Dispatchers.IO) {
+        val orders = orderedPackages.mapIndexed { index, pkg ->
+            Pair(pkg, index)
+        }
+        pinnedAppDao.updateDisplayOrders(orders)
     }
 
     suspend fun freezeApp(packageName: String, appName: String): Boolean = withContext(Dispatchers.IO) {
