@@ -53,6 +53,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.studio.shizutools.ui.components.AppItemCard
 import com.studio.shizutools.ui.components.SkeletonLoadingList
 
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.studio.shizutools.data.repository.AppInfo
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppsScreen(
@@ -60,12 +69,62 @@ fun AppsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var appPendingFreezeWarning by remember { mutableStateOf<AppInfo?>(null) }
 
     LaunchedEffect(uiState.actionMessage) {
         uiState.actionMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             viewModel.clearActionMessage()
         }
+    }
+
+    if (appPendingFreezeWarning != null) {
+        val app = appPendingFreezeWarning!!
+        AlertDialog(
+            onDismissRequest = { appPendingFreezeWarning = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = "Warning",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Safety Freeze Guard",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Warning: \"${app.appName}\" (${app.packageName}) is a critical system package. Freezing it may cause system UI crashes, unresponsive touches, or reboot loops.\n\nAre you sure you want to proceed?",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = appPendingFreezeWarning
+                        appPendingFreezeWarning = null
+                        if (target != null) {
+                            viewModel.toggleFreeze(target)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Freeze Anyway")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { appPendingFreezeWarning = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -193,7 +252,13 @@ fun AppsScreen(
                     ) { app ->
                         AppItemCard(
                             appInfo = app,
-                            onToggleFreeze = { viewModel.toggleFreeze(app) },
+                            onToggleFreeze = {
+                                if (app.isCritical && !app.isFrozen) {
+                                    appPendingFreezeWarning = app
+                                } else {
+                                    viewModel.toggleFreeze(app)
+                                }
+                            },
                             onTogglePin = { viewModel.togglePin(app) }
                         )
                     }

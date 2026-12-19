@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,6 +76,11 @@ import com.studio.shizutools.ui.components.SkeletonLoadingList
 import com.studio.shizutools.ui.theme.StatusGreen
 import com.studio.shizutools.ui.theme.StatusRed
 
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.studio.shizutools.service.ActiveTempSession
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -86,6 +92,8 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
 
     var showShizukuGuide by remember { mutableStateOf(false) }
     var draggingPackage by remember { mutableStateOf<String?>(null) }
@@ -148,20 +156,33 @@ fun HomeScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
             contentPadding = PaddingValues(bottom = 90.dp)
         ) {
-            // 1. Active Temporary Launch Timer Banner (if running)
-            if (uiState.activeTempLaunchPkg != null) {
+            // 1. Active Temporary Launch Sessions Banner
+            if (uiState.activeSessions.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ActiveTempSessionsCard(
+                        sessions = uiState.activeSessions,
+                        onFreezeNow = { pkg -> viewModel.freezeNow(pkg) },
+                        onFreezeAll = { viewModel.freezeNow(null) },
+                        onExtendFiveMins = { pkg -> viewModel.extendTempTime(5, pkg) },
+                        onKeepActive = { pkg -> viewModel.keepSessionActive(pkg) },
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            } else if (uiState.activeTempLaunchPkg != null) {
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
                     ActiveTempLaunchCard(
                         packageName = uiState.activeTempLaunchPkg!!,
                         remainingSeconds = uiState.remainingSeconds,
-                        onFreezeNow = { viewModel.freezeNow() },
-                        onExtendFiveMins = { viewModel.extendTempTime(5) },
+                        onFreezeNow = { viewModel.freezeNow(uiState.activeTempLaunchPkg) },
+                        onExtendFiveMins = { viewModel.extendTempTime(5, uiState.activeTempLaunchPkg) },
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
@@ -282,6 +303,16 @@ fun HomeScreen(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     }
+                                    // Edge Auto-scroll when dragging near boundary
+                                    if (dragOffsetY > itemThresholdPx * 0.75f && listState.canScrollForward) {
+                                        coroutineScope.launch {
+                                            listState.scrollBy(24f)
+                                        }
+                                    } else if (dragOffsetY < -itemThresholdPx * 0.75f && listState.canScrollBackward) {
+                                        coroutineScope.launch {
+                                            listState.scrollBy(-24f)
+                                        }
+                                    }
                                 },
                                 onDragEnd = {
                                     draggingPackage = null
@@ -327,6 +358,162 @@ fun HomeScreen(
 
             item {
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun ActiveTempSessionsCard(
+    sessions: List<ActiveTempSession>,
+    onFreezeNow: (String) -> Unit,
+    onFreezeAll: () -> Unit,
+    onExtendFiveMins: (String) -> Unit,
+    onKeepActive: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = StatusGreen.copy(alpha = 0.12f)
+        ),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.HourglassBottom,
+                        contentDescription = "Active Timer",
+                        tint = StatusGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (sessions.size > 1) "Active Temporary Apps (${sessions.size})" else "Active Temp Mode",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = StatusGreen
+                    )
+                }
+
+                if (sessions.size > 1) {
+                    Button(
+                        onClick = onFreezeAll,
+                        colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp).testTag("btn_freeze_all_sessions")
+                    ) {
+                        Text("Freeze All", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Per-session rows
+            sessions.forEach { session ->
+                val minutes = session.remainingSeconds / 60
+                val secs = session.remainingSeconds % 60
+                val timeStr = String.format("%02d:%02d", minutes, secs)
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = session.appName.ifBlank { session.packageName },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = StatusGreen.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        text = timeStr,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = StatusGreen,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = session.packageName,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { onExtendFiveMins(session.packageName) },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusGreen),
+                                border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Extend", modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("+5m", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = { onKeepActive(session.packageName) },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("Keep", fontSize = 10.sp)
+                            }
+
+                            Button(
+                                onClick = { onFreezeNow(session.packageName) },
+                                colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = "Freeze", modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("Freeze", fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -61,32 +61,43 @@ class ShortcutLauncherActivity : ComponentActivity() {
             pkg
         }
 
+        val appIconDrawable = try {
+            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationIcon(appInfo)
+        } catch (e: Exception) {
+            null
+        }
+
         setContent {
             ShizuToolsTheme {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.3f)),
+                        .background(Color.Black.copy(alpha = 0.25f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 8.dp,
-                        shadowElevation = 12.dp
+                        tonalElevation = 6.dp,
+                        shadowElevation = 10.dp,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
                             Text(
-                                text = "Launching $appName...",
+                                text = "Opening $appName...",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -99,12 +110,11 @@ class ShortcutLauncherActivity : ComponentActivity() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // Read user settings for configured timeout if intent extra is missing or invalid
                 val repo = UserPreferencesRepository(applicationContext)
                 val settings = repo.userSettingsFlow.first()
                 val timeoutMins = if (intentTimeout > 0) intentTimeout else settings.timeoutMinutes
 
-                // 1. Unfreeze app via Shizuku (safe call)
+                // 1. Unfreeze app via Shizuku (safe async call)
                 try {
                     ShizukuManager.unfreezeApp(pkg)
                 } catch (e: Exception) {
@@ -119,7 +129,7 @@ class ShortcutLauncherActivity : ComponentActivity() {
                     startActivity(launchIntent)
                 }
 
-                // 3. Start auto-freeze service with user's configured timeout (safe call)
+                // 3. Start auto-freeze service with user's configured timeout concurrently
                 try {
                     TempLaunchService.startService(
                         context = applicationContext,
@@ -133,7 +143,6 @@ class ShortcutLauncherActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.e("ShortcutLauncher", "Error launching shortcut app", e)
             } finally {
-                // 4. Finish activity
                 withContext(Dispatchers.Main) {
                     finish()
                 }

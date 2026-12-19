@@ -24,7 +24,21 @@ object BackupManager {
         val pinnedCount: Int,
         val historyCount: Int,
         val timeoutMinutes: Int,
-        val themeMode: String
+        val themeMode: String,
+        val floatingPreset: String = "DYNAMIC_MONET"
+    )
+
+    data class DryRunRestorePreview(
+        val isValid: Boolean,
+        val timestamp: Long,
+        val pinnedAppsCount: Int,
+        val pinnedPackageNames: List<String>,
+        val historyCount: Int,
+        val timeoutMinutes: Int,
+        val themeMode: String,
+        val floatingPreset: String,
+        val floatingMaxHeightDp: Int,
+        val error: String? = null
     )
 
     /**
@@ -39,7 +53,7 @@ object BackupManager {
             val historyList = db.freezeHistoryDao().getRecentHistory().first()
 
             val json = JSONObject().apply {
-                put("version", 1)
+                put("version", 2)
                 put("timestamp", System.currentTimeMillis())
 
                 // User settings
@@ -52,6 +66,22 @@ object BackupManager {
                     val adbArray = JSONArray()
                     settings.customAdbCommands.forEach { adbArray.put(it) }
                     put("customAdbCommands", adbArray)
+
+                    // Floating window customization
+                    put("floatingThemePreset", settings.floatingThemePreset)
+                    put("floatingUseDynamicWallpaperColor", settings.floatingUseDynamicWallpaperColor)
+                    put("floatingCustomBgColor", settings.floatingCustomBgColor)
+                    put("floatingBgOpacity", settings.floatingBgOpacity.toDouble())
+                    put("floatingScrimDim", settings.floatingScrimDim.toDouble())
+                    put("floatingWindowWidthDp", settings.floatingWindowWidthDp)
+                    put("floatingMaxHeightDp", settings.floatingMaxHeightDp)
+                    put("floatingIconScaleDp", settings.floatingIconScaleDp)
+                    put("floatingGridColumns", settings.floatingGridColumns)
+                    put("floatingHeaderTitle", settings.floatingHeaderTitle)
+                    put("floatingShowSubtitle", settings.floatingShowSubtitle)
+                    put("floatingSubtitleText", settings.floatingSubtitleText)
+                    put("floatingHeaderLayout", settings.floatingHeaderLayout)
+                    put("floatingCardPaddingDp", settings.floatingCardPaddingDp)
                 }
                 put("settings", settingsJson)
 
@@ -89,7 +119,8 @@ object BackupManager {
                 pinnedCount = pinnedList.size,
                 historyCount = historyList.size,
                 timeoutMinutes = settings.timeoutMinutes,
-                themeMode = settings.themeMode
+                themeMode = settings.themeMode,
+                floatingPreset = settings.floatingThemePreset
             )
             Result.success(summary)
         } catch (e: Exception) {
@@ -116,11 +147,75 @@ object BackupManager {
                 pinnedCount = pinnedArray?.length() ?: 0,
                 historyCount = historyArray?.length() ?: 0,
                 timeoutMinutes = settingsJson?.optInt("timeoutMinutes", 5) ?: 5,
-                themeMode = settingsJson?.optString("themeMode", "SYSTEM") ?: "SYSTEM"
+                themeMode = settingsJson?.optString("themeMode", "SYSTEM") ?: "SYSTEM",
+                floatingPreset = settingsJson?.optString("floatingThemePreset", "DYNAMIC_MONET") ?: "DYNAMIC_MONET"
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error reading snapshot summary", e)
             null
+        }
+    }
+
+    /**
+     * Inspects a backup without applying changes (Dry-Run Preview).
+     */
+    suspend fun previewRestore(context: Context, jsonString: String? = null): DryRunRestorePreview = withContext(Dispatchers.IO) {
+        try {
+            val content = jsonString ?: run {
+                val file = File(context.filesDir, BACKUP_FILE_NAME)
+                if (!file.exists()) {
+                    return@withContext DryRunRestorePreview(
+                        isValid = false,
+                        timestamp = 0L,
+                        pinnedAppsCount = 0,
+                        pinnedPackageNames = emptyList(),
+                        historyCount = 0,
+                        timeoutMinutes = 5,
+                        themeMode = "SYSTEM",
+                        floatingPreset = "DYNAMIC_MONET",
+                        floatingMaxHeightDp = 390,
+                        error = "No backup snapshot file found on device."
+                    )
+                }
+                file.readText()
+            }
+
+            val json = JSONObject(content)
+            val settingsJson = json.optJSONObject("settings")
+            val pinnedArray = json.optJSONArray("pinnedApps")
+            val historyArray = json.optJSONArray("freezeHistory")
+
+            val packageNames = mutableListOf<String>()
+            if (pinnedArray != null) {
+                for (i in 0 until pinnedArray.length()) {
+                    packageNames.add(pinnedArray.getJSONObject(i).getString("packageName"))
+                }
+            }
+
+            DryRunRestorePreview(
+                isValid = true,
+                timestamp = json.optLong("timestamp", System.currentTimeMillis()),
+                pinnedAppsCount = packageNames.size,
+                pinnedPackageNames = packageNames,
+                historyCount = historyArray?.length() ?: 0,
+                timeoutMinutes = settingsJson?.optInt("timeoutMinutes", 5) ?: 5,
+                themeMode = settingsJson?.optString("themeMode", "SYSTEM") ?: "SYSTEM",
+                floatingPreset = settingsJson?.optString("floatingThemePreset", "DYNAMIC_MONET") ?: "DYNAMIC_MONET",
+                floatingMaxHeightDp = settingsJson?.optInt("floatingMaxHeightDp", 390) ?: 390
+            )
+        } catch (e: Exception) {
+            DryRunRestorePreview(
+                isValid = false,
+                timestamp = 0L,
+                pinnedAppsCount = 0,
+                pinnedPackageNames = emptyList(),
+                historyCount = 0,
+                timeoutMinutes = 5,
+                themeMode = "SYSTEM",
+                floatingPreset = "DYNAMIC_MONET",
+                floatingMaxHeightDp = 390,
+                error = e.localizedMessage ?: "Invalid JSON format"
+            )
         }
     }
 
@@ -168,6 +263,50 @@ object BackupManager {
                 if (settingsJson.has("optimizationProfile")) {
                     prefRepo.updateOptimizationProfile(settingsJson.getString("optimizationProfile"))
                 }
+
+                // Floating window restoration
+                if (settingsJson.has("floatingThemePreset")) {
+                    prefRepo.updateFloatingThemePreset(settingsJson.getString("floatingThemePreset"))
+                }
+                if (settingsJson.has("floatingUseDynamicWallpaperColor")) {
+                    prefRepo.updateFloatingUseDynamicWallpaperColor(settingsJson.getBoolean("floatingUseDynamicWallpaperColor"))
+                }
+                if (settingsJson.has("floatingCustomBgColor")) {
+                    prefRepo.updateFloatingCustomBgColor(settingsJson.getLong("floatingCustomBgColor"))
+                }
+                if (settingsJson.has("floatingBgOpacity")) {
+                    prefRepo.updateFloatingBgOpacity(settingsJson.getDouble("floatingBgOpacity").toFloat())
+                }
+                if (settingsJson.has("floatingScrimDim")) {
+                    prefRepo.updateFloatingScrimDim(settingsJson.getDouble("floatingScrimDim").toFloat())
+                }
+                if (settingsJson.has("floatingWindowWidthDp")) {
+                    prefRepo.updateFloatingWindowWidth(settingsJson.getInt("floatingWindowWidthDp"))
+                }
+                if (settingsJson.has("floatingMaxHeightDp")) {
+                    prefRepo.updateFloatingMaxHeight(settingsJson.getInt("floatingMaxHeightDp"))
+                }
+                if (settingsJson.has("floatingIconScaleDp")) {
+                    prefRepo.updateFloatingIconScale(settingsJson.getInt("floatingIconScaleDp"))
+                }
+                if (settingsJson.has("floatingGridColumns")) {
+                    prefRepo.updateFloatingGridColumns(settingsJson.getInt("floatingGridColumns"))
+                }
+                if (settingsJson.has("floatingHeaderTitle")) {
+                    prefRepo.updateFloatingHeaderTitle(settingsJson.getString("floatingHeaderTitle"))
+                }
+                if (settingsJson.has("floatingShowSubtitle")) {
+                    prefRepo.updateFloatingShowSubtitle(settingsJson.getBoolean("floatingShowSubtitle"))
+                }
+                if (settingsJson.has("floatingSubtitleText")) {
+                    prefRepo.updateFloatingSubtitleText(settingsJson.getString("floatingSubtitleText"))
+                }
+                if (settingsJson.has("floatingHeaderLayout")) {
+                    prefRepo.updateFloatingHeaderLayout(settingsJson.getString("floatingHeaderLayout"))
+                }
+                if (settingsJson.has("floatingCardPaddingDp")) {
+                    prefRepo.updateFloatingCardPadding(settingsJson.getInt("floatingCardPaddingDp"))
+                }
             }
 
             // 2. Restore pinned apps
@@ -210,7 +349,7 @@ object BackupManager {
                 }
             }
 
-            Result.success("Restored successfully: $restoredPinned pinned apps, $restoredHistory history logs, and all settings.")
+            Result.success("Restored successfully: $restoredPinned pinned apps, $restoredHistory logs, floating window theme & preferences.")
         } catch (e: Exception) {
             Log.e(TAG, "Error restoring from JSON", e)
             Result.failure(e)

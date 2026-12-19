@@ -197,101 +197,90 @@ fun LightFloatingFolderView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(activeConfig.backgroundBrush)
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .padding(horizontal = activeConfig.cardPaddingDp.dp, vertical = activeConfig.cardPaddingDp.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Header: Folder Icon Badge, Title, Count Chip & Action Buttons
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Left: Icon + Title + Count Pill
+                    // Header: Render based on headerLayout (STANDARD, COMPACT, MINIMAL)
+                    if (activeConfig.headerLayout == "MINIMAL") {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = activeConfig.accentColor.copy(alpha = 0.20f),
-                                border = BorderStroke(1.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
-                                modifier = Modifier.size(32.dp)
+                                shape = RoundedCornerShape(8.dp),
+                                color = activeConfig.accentColor.copy(alpha = 0.20f)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.FolderSpecial,
-                                        contentDescription = null,
-                                        tint = activeConfig.accentColor,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "${pinnedApps.size} apps",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = activeConfig.accentColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
                             }
 
-                            Text(
-                                text = "Pinned Apps",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = activeConfig.titleColor
-                            )
-
-                            if (!isLoading && pinnedApps.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = activeConfig.accentColor.copy(alpha = 0.20f),
-                                    border = BorderStroke(0.8.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
-                                    modifier = Modifier.padding(start = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "${pinnedApps.size}",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = activeConfig.accentColor,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Right: Quick Actions (Expand to Full App + Close)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            // Expand button
-                            Surface(
-                                shape = CircleShape,
-                                color = activeConfig.actionButtonBg,
-                                border = activeConfig.actionButtonBorder,
-                                onClick = {
-                                    val intent = Intent(context, MainActivity::class.java).apply {
-                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                    }
-                                    context.startActivity(intent)
-                                    onDismiss()
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.OpenInFull,
-                                        contentDescription = "Open Full App",
-                                        tint = activeConfig.actionButtonIconColor,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-
-                            // Close button
                             Surface(
                                 shape = CircleShape,
                                 color = activeConfig.actionButtonBg,
                                 border = activeConfig.actionButtonBorder,
                                 onClick = onDismiss,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close",
+                                        tint = activeConfig.actionButtonIconColor,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (activeConfig.headerLayout == "COMPACT") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = activeConfig.headerTitleText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = activeConfig.titleColor
+                                )
+                                if (!isLoading && pinnedApps.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = activeConfig.accentColor.copy(alpha = 0.20f)
+                                    ) {
+                                        Text(
+                                            text = "${pinnedApps.size}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = activeConfig.accentColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = activeConfig.actionButtonBg,
+                                border = activeConfig.actionButtonBorder,
+                                onClick = onDismiss,
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -300,6 +289,126 @@ fun LightFloatingFolderView(
                                         tint = activeConfig.actionButtonIconColor,
                                         modifier = Modifier.size(14.dp)
                                     )
+                                }
+                            }
+                        }
+                    } else {
+                        // STANDARD Header: Icon + Title + Subtitle + Count Chip & Action Buttons
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Left: Icon + Title + Subtitle + Count Pill
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = activeConfig.accentColor.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.FolderSpecial,
+                                            contentDescription = null,
+                                            tint = activeConfig.accentColor,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = activeConfig.headerTitleText,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = activeConfig.titleColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+
+                                        if (!isLoading && pinnedApps.isNotEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = activeConfig.accentColor.copy(alpha = 0.20f),
+                                                border = BorderStroke(0.8.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
+                                                modifier = Modifier.padding(start = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${pinnedApps.size}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = activeConfig.accentColor,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (activeConfig.showSubtitle) {
+                                        Text(
+                                            text = activeConfig.subtitleText,
+                                            fontSize = 10.5.sp,
+                                            color = activeConfig.subtitleColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Right: Quick Actions (Expand to Full App + Close)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                // Expand button
+                                Surface(
+                                    shape = CircleShape,
+                                    color = activeConfig.actionButtonBg,
+                                    border = activeConfig.actionButtonBorder,
+                                    onClick = {
+                                        val intent = Intent(context, MainActivity::class.java).apply {
+                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                        }
+                                        context.startActivity(intent)
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.OpenInFull,
+                                            contentDescription = "Open Full App",
+                                            tint = activeConfig.actionButtonIconColor,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+
+                                // Close button
+                                Surface(
+                                    shape = CircleShape,
+                                    color = activeConfig.actionButtonBg,
+                                    border = activeConfig.actionButtonBorder,
+                                    onClick = onDismiss,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Close",
+                                            tint = activeConfig.actionButtonIconColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -412,7 +521,7 @@ fun LightFloatingFolderView(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 390.dp)
+                                .heightIn(max = activeConfig.maxHeightDp.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {

@@ -40,6 +40,7 @@ data class HomeUiState(
     val estimatedRamSavedMb: Int = 0,
     val activeTempLaunchPkg: String? = null,
     val remainingSeconds: Int = 0,
+    val activeSessions: List<com.studio.shizutools.service.ActiveTempSession> = emptyList(),
     val isLoading: Boolean = true,
     val userSettings: UserSettings = UserSettings()
 )
@@ -72,6 +73,7 @@ class HomeViewModel(
         repository.totalFreezeCount,
         TempLaunchService.activeTempPackage,
         TempLaunchService.remainingSeconds,
+        TempLaunchService.activeSessionsFlow,
         preferencesRepository.userSettingsFlow,
         _customPinnedAppsOrder
     ) { args: Array<Any?> ->
@@ -85,9 +87,11 @@ class HomeViewModel(
         val freezeCount = args[5] as Int
         val tempPkg = args[6] as String?
         val remSecs = args[7] as Int
-        val settings = args[8] as UserSettings
         @Suppress("UNCHECKED_CAST")
-        val customOrderList = args[9] as List<AppInfo>?
+        val sessionsList = args[8] as List<com.studio.shizutools.service.ActiveTempSession>
+        val settings = args[9] as UserSettings
+        @Suppress("UNCHECKED_CAST")
+        val customOrderList = args[10] as List<AppInfo>?
 
         val pinnedAppsList = customOrderList ?: dbPinnedList
 
@@ -104,6 +108,7 @@ class HomeViewModel(
             estimatedRamSavedMb = ramSaved,
             activeTempLaunchPkg = tempPkg,
             remainingSeconds = remSecs,
+            activeSessions = sessionsList,
             isLoading = appsList.isEmpty() && pinnedAppsList.isEmpty(),
             userSettings = settings
         )
@@ -160,12 +165,16 @@ class HomeViewModel(
         }
     }
 
-    fun freezeNow() {
-        TempLaunchService.freezeNow(context)
+    fun freezeNow(packageName: String? = null) {
+        TempLaunchService.freezeNow(context, packageName)
     }
 
-    fun extendTempTime(minutes: Int = 5) {
-        TempLaunchService.extendTime(context, minutes)
+    fun extendTempTime(minutes: Int = 5, packageName: String? = null) {
+        TempLaunchService.extendTime(context, packageName, minutes)
+    }
+
+    fun keepSessionActive(packageName: String) {
+        TempLaunchService.keepActive(context, packageName)
     }
 
     fun createHomeShortcut(appInfo: AppInfo): Boolean {

@@ -104,13 +104,14 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val dryRunPreview by viewModel.dryRunPreview.collectAsStateWithLifecycle()
     val settings = uiState.userSettings
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
+    var isImportJsonPreview by remember { mutableStateOf(false) }
 
     BackHandler {
         onNavigateBack()
@@ -343,7 +344,8 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = {
                                     if (uiState.latestBackup != null) {
-                                        showRestoreConfirmDialog = true
+                                        isImportJsonPreview = false
+                                        viewModel.requestDryRunPreview(context)
                                     } else {
                                         Toast.makeText(context, "No backup found yet. Create one first!", Toast.LENGTH_SHORT).show()
                                     }
@@ -354,7 +356,7 @@ fun SettingsScreen(
                             ) {
                                 Icon(imageVector = Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Restore")
+                                Text("Restore", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             }
                         }
 
@@ -531,12 +533,19 @@ fun SettingsScreen(
                 FloatingThemeSettingsCard(
                     settings = settings,
                     onPresetSelected = { viewModel.setFloatingThemePreset(it) },
+                    onUseDynamicWallpaperChanged = { viewModel.setFloatingUseDynamicWallpaperColor(it) },
                     onCustomBgColorSelected = { viewModel.setFloatingCustomBgColor(it) },
                     onOpacityChanged = { viewModel.setFloatingBgOpacity(it) },
                     onScrimDimChanged = { viewModel.setFloatingScrimDim(it) },
                     onWindowWidthChanged = { viewModel.setFloatingWindowWidth(it) },
+                    onMaxHeightChanged = { viewModel.setFloatingMaxHeight(it) },
                     onIconScaleChanged = { viewModel.setFloatingIconScale(it) },
-                    onGridColumnsChanged = { viewModel.setFloatingGridColumns(it) }
+                    onGridColumnsChanged = { viewModel.setFloatingGridColumns(it) },
+                    onHeaderTitleChanged = { viewModel.setFloatingHeaderTitle(it) },
+                    onShowSubtitleChanged = { viewModel.setFloatingShowSubtitle(it) },
+                    onSubtitleTextChanged = { viewModel.setFloatingSubtitleText(it) },
+                    onHeaderLayoutChanged = { viewModel.setFloatingHeaderLayout(it) },
+                    onCardPaddingChanged = { viewModel.setFloatingCardPadding(it) }
                 )
             }
 
@@ -696,27 +705,112 @@ fun SettingsScreen(
         }
     }
 
-    // Confirmation Dialog for Snapshot Restore
-    if (showRestoreConfirmDialog) {
+    // Dry-Run Restore Preview Dialog
+    if (dryRunPreview != null) {
+        val preview = dryRunPreview!!
         AlertDialog(
-            onDismissRequest = { showRestoreConfirmDialog = false },
-            title = { Text("Restore From Backup?") },
+            onDismissRequest = { viewModel.clearDryRunPreview() },
+            icon = {
+                Icon(
+                    imageVector = if (preview.isValid) Icons.Default.CheckCircle else Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = if (preview.isValid) StatusGreen else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (preview.isValid) "Restore Preview (Dry-Run)" else "Invalid Backup",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
             text = {
-                Text("This will restore your saved pinned apps, settings, and freeze history. Any deleted apps will be restored to your pinned collection.")
+                if (preview.isValid) {
+                    val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(preview.timestamp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Backup Snapshot: $dateStr",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "📦 Pinned Apps: ${preview.pinnedAppsCount}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                                if (preview.pinnedPackageNames.isNotEmpty()) {
+                                    Text(
+                                        text = preview.pinnedPackageNames.take(4).joinToString(", ") + if (preview.pinnedPackageNames.size > 4) "..." else "",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "⏱️ Automation Timeout: ${preview.timeoutMinutes}m",
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = "🎨 Floating Theme: ${preview.floatingPreset} (Max ${preview.floatingMaxHeightDp}dp)",
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = "📜 History Logs: ${preview.historyCount} records",
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Are you sure you want to restore these saved apps and settings?",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Could not preview backup: ${preview.error ?: "Corrupted data"}",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        showRestoreConfirmDialog = false
-                        viewModel.restoreBackup(context)
+                if (preview.isValid) {
+                    Button(
+                        onClick = {
+                            val isJson = isImportJsonPreview
+                            val json = importJsonText
+                            viewModel.clearDryRunPreview()
+                            if (isJson) {
+                                viewModel.restoreFromJson(context, json.trim())
+                                importJsonText = ""
+                            } else {
+                                viewModel.restoreBackup(context)
+                            }
+                        }
+                    ) {
+                        Text("Confirm Restore")
                     }
-                ) {
-                    Text("Restore")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRestoreConfirmDialog = false }) {
-                    Text("Cancel")
+                TextButton(onClick = { viewModel.clearDryRunPreview() }) {
+                    Text(if (preview.isValid) "Cancel" else "Close")
                 }
             }
         )
@@ -730,7 +824,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        text = "Paste your Open App backup JSON text below to restore your pinned apps and configuration:",
+                        text = "Paste your Open App backup JSON text below. A dry-run preview will verify the file before restoring:",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -751,14 +845,14 @@ fun SettingsScreen(
                     onClick = {
                         if (importJsonText.isNotBlank()) {
                             showImportJsonDialog = false
-                            viewModel.restoreFromJson(context, importJsonText.trim())
-                            importJsonText = ""
+                            isImportJsonPreview = true
+                            viewModel.requestDryRunPreview(context, importJsonText.trim())
                         } else {
                             Toast.makeText(context, "Please paste valid JSON", Toast.LENGTH_SHORT).show()
                         }
                     }
                 ) {
-                    Text("Import & Restore")
+                    Text("Preview & Restore")
                 }
             },
             dismissButton = {

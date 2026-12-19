@@ -14,6 +14,7 @@ import com.studio.shizutools.data.preferences.UserSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -124,6 +125,20 @@ class SettingsViewModel(
         }
     }
 
+    private val _dryRunPreview = MutableStateFlow<BackupManager.DryRunRestorePreview?>(null)
+    val dryRunPreview: StateFlow<BackupManager.DryRunRestorePreview?> = _dryRunPreview.asStateFlow()
+
+    fun requestDryRunPreview(context: Context, json: String? = null) {
+        viewModelScope.launch {
+            val preview = BackupManager.previewRestore(context, json)
+            _dryRunPreview.value = preview
+        }
+    }
+
+    fun clearDryRunPreview() {
+        _dryRunPreview.value = null
+    }
+
     fun clearBackupMessage() {
         _backupMessage.value = null
     }
@@ -203,6 +218,48 @@ class SettingsViewModel(
     fun setFloatingGridColumns(columns: Int) {
         viewModelScope.launch {
             preferencesRepository.updateFloatingGridColumns(columns)
+        }
+    }
+
+    fun setFloatingUseDynamicWallpaperColor(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingUseDynamicWallpaperColor(enabled)
+        }
+    }
+
+    fun setFloatingMaxHeight(maxHeightDp: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingMaxHeight(maxHeightDp)
+        }
+    }
+
+    fun setFloatingHeaderTitle(title: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingHeaderTitle(title)
+        }
+    }
+
+    fun setFloatingShowSubtitle(show: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingShowSubtitle(show)
+        }
+    }
+
+    fun setFloatingSubtitleText(text: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingSubtitleText(text)
+        }
+    }
+
+    fun setFloatingHeaderLayout(layout: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingHeaderLayout(layout)
+        }
+    }
+
+    fun setFloatingCardPadding(paddingDp: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateFloatingCardPadding(paddingDp)
         }
     }
 

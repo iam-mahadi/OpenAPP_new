@@ -27,6 +27,26 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+fun isCriticalPackage(packageName: String): Boolean {
+    val criticalSet = setOf(
+        "android",
+        "com.android.systemui",
+        "com.android.settings",
+        "com.google.android.gms",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.android.phone",
+        "com.android.dialer",
+        "com.android.launcher",
+        "com.android.launcher3",
+        "com.google.android.apps.nexuslauncher",
+        "moe.shizuku.privileged.api",
+        "com.studio.shizutools",
+        "com.studio.openapp"
+    )
+    return packageName in criticalSet || packageName.startsWith("com.android.systemui") || packageName == "android"
+}
+
 @Immutable
 data class AppInfo(
     val packageName: String,
@@ -35,7 +55,8 @@ data class AppInfo(
     val isFrozen: Boolean,
     val isPinned: Boolean,
     val isSystemApp: Boolean,
-    val versionName: String
+    val versionName: String,
+    val isCritical: Boolean = isCriticalPackage(packageName)
 )
 
 class AppManagerRepository(
