@@ -44,8 +44,6 @@ class TempLaunchService : Service() {
     private val sessionJobs = ConcurrentHashMap<String, Job>()
     private var autoFreezeOnRecentClear: Boolean = true
 
-    private var recentClearReceiver: BroadcastReceiver? = null
-
     companion object {
         const val CHANNEL_ID = "temp_launch_channel"
         const val NOTIF_ID_SUMMARY = 2000
@@ -57,6 +55,8 @@ class TempLaunchService : Service() {
         const val ACTION_FREEZE_ALL = "action_freeze_all"
         const val ACTION_EXTEND_TIME = "action_extend_time"
         const val ACTION_KEEP_ACTIVE = "action_keep_active"
+        const val ACTION_NOTIFICATION_DISMISSED = "action_notification_dismissed"
+        const val ACTION_NOTIFICATION_DISMISSED_ALL = "action_notification_dismissed_all"
 
         const val EXTRA_PKG_NAME = "extra_pkg_name"
         const val EXTRA_TIMEOUT_MINS = "extra_timeout_mins"
@@ -120,7 +120,6 @@ class TempLaunchService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        registerRecentClearReceiver()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -137,7 +136,7 @@ class TempLaunchService : Service() {
             ACTION_FREEZE_NOW -> {
                 val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
                 if (pkg != null) {
-                    freezeSession(pkg)
+                    freezeSession(pkg, reason = "USER_FREEZE_ACTION")
                 } else {
                     freezeAllSessions()
                 }
@@ -162,6 +161,17 @@ class TempLaunchService : Service() {
                 if (pkg != null) {
                     keepSessionActive(pkg)
                 }
+            }
+
+            ACTION_NOTIFICATION_DISMISSED -> {
+                val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
+                if (pkg != null) {
+                    freezeSession(pkg, reason = "NOTIFICATION_SWIPED")
+                }
+            }
+
+            ACTION_NOTIFICATION_DISMISSED_ALL -> {
+                freezeAllSessions()
             }
         }
 
@@ -338,41 +348,10 @@ class TempLaunchService : Service() {
         }
     }
 
-    private fun registerRecentClearReceiver() {
-        try {
-            recentClearReceiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context?, intent: Intent?) {
-                    val reason = intent?.getStringExtra("reason")
-                    if (reason == "recentapps" || reason == "homekey") {
-                        if (autoFreezeOnRecentClear && activeSessions.isNotEmpty()) {
-                            Log.d("TempLaunchService", "Recent clear detected via system broadcast. Re-freezing active apps.")
-                            freezeAllSessions()
-                        }
-                    }
-                }
-            }
-            val filter = IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(recentClearReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(recentClearReceiver, filter)
-            }
-        } catch (e: Exception) {
-            Log.w("TempLaunchService", "Could not register system dialog receiver", e)
-        }
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         sessionJobs.values.forEach { it.cancel() }
         sessionJobs.clear()
-        recentClearReceiver?.let {
-            try {
-                unregisterReceiver(it)
-            } catch (e: Exception) {
-                // Ignore unregister errors
-            }
-        }
     }
 
     private fun createNotificationChannel() {
@@ -407,11 +386,19 @@ class TempLaunchService : Service() {
             this, 99, freezeAllIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val summaryDismissIntent = Intent(this, TempLaunchService::class.java).apply {
+            action = ACTION_NOTIFICATION_DISMISSED_ALL
+        }
+        val pendingSummaryDismiss = PendingIntent.getService(
+            this, 98, summaryDismissIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Temporary Auto-Freeze Mode")
             .setContentText(countText)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setOngoing(true)
+            .setOngoing(false)
+            .setDeleteIntent(pendingSummaryDismiss)
             .setGroup(GROUP_KEY_TEMP_LAUNCH)
             .setGroupSummary(true)
             .setContentIntent(pendingMainIntent)
@@ -455,11 +442,20 @@ class TempLaunchService : Service() {
             this, session.notificationId + 3, keepIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val dismissIntent = Intent(this, TempLaunchService::class.java).apply {
+            action = ACTION_NOTIFICATION_DISMISSED
+            putExtra(EXTRA_PKG_NAME, session.packageName)
+        }
+        val pendingDismissIntent = PendingIntent.getService(
+            this, session.notificationId + 4, dismissIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(session.appName)
             .setContentText("Auto-freezing in $timeString")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setOngoing(true)
+            .setOngoing(false)
+            .setDeleteIntent(pendingDismissIntent)
             .setGroup(GROUP_KEY_TEMP_LAUNCH)
             .setContentIntent(pendingMainIntent)
             .addAction(android.R.drawable.ic_input_add, "+5m", pendingExtendIntent)

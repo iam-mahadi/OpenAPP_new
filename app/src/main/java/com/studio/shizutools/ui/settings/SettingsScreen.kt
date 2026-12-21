@@ -55,6 +55,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -112,6 +119,8 @@ fun SettingsScreen(
     var showImportJsonDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
     var isImportJsonPreview by remember { mutableStateOf(false) }
+    var showCustomTimeoutDialog by remember { mutableStateOf(false) }
+    var customTimeoutInputText by remember { mutableStateOf("") }
 
     BackHandler {
         onNavigateBack()
@@ -448,18 +457,44 @@ fun SettingsScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        val options = listOf(1, 5, 10, 15)
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            options.forEachIndexed { index, minutes ->
-                                SegmentedButton(
+                        val presetOptions = listOf(1, 5, 10, 15, 20, 30)
+                        val isCustomSelected = settings.timeoutMinutes !in presetOptions
+
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            presetOptions.forEach { minutes ->
+                                FilterChip(
                                     selected = settings.timeoutMinutes == minutes,
                                     onClick = { viewModel.setTimeoutMinutes(minutes) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                                    modifier = Modifier.testTag("seg_timeout_$minutes")
-                                ) {
-                                    Text("${minutes}m")
-                                }
+                                    label = { Text("${minutes}m") },
+                                    modifier = Modifier.testTag("chip_timeout_$minutes")
+                                )
                             }
+
+                            FilterChip(
+                                selected = isCustomSelected,
+                                onClick = {
+                                    customTimeoutInputText = settings.timeoutMinutes.toString()
+                                    showCustomTimeoutDialog = true
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = if (isCustomSelected) "${settings.timeoutMinutes}m (Custom)" else "Custom..."
+                                    )
+                                },
+                                modifier = Modifier.testTag("chip_timeout_custom")
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -857,6 +892,92 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showImportJsonDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Dialog for Custom Timeout Input
+    if (showCustomTimeoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomTimeoutDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Timer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Custom Auto-Freeze Timeout",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Enter how many minutes an app should remain unfrozen before returning to frozen state (1 to 720 min):",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = customTimeoutInputText,
+                        onValueChange = { input ->
+                            if (input.all { it.isDigit() } && input.length <= 3) {
+                                customTimeoutInputText = input
+                            }
+                        },
+                        label = { Text("Timeout (Minutes)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().testTag("input_custom_timeout")
+                    )
+
+                    // Quick bump chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(25, 45, 60, 90).forEach { bump ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                onClick = { customTimeoutInputText = bump.toString() }
+                            ) {
+                                Text(
+                                    text = "${bump}m",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parsed = customTimeoutInputText.toIntOrNull()
+                        if (parsed != null && parsed in 1..720) {
+                            viewModel.setTimeoutMinutes(parsed)
+                            showCustomTimeoutDialog = false
+                            Toast.makeText(context, "Timeout set to ${parsed}m", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Please enter a value between 1 and 720 minutes", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomTimeoutDialog = false }) {
                     Text("Cancel")
                 }
             }

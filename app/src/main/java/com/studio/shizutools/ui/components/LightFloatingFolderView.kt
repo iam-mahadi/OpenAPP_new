@@ -69,6 +69,7 @@ import com.studio.shizutools.data.db.AppDatabase
 import com.studio.shizutools.data.preferences.FloatingThemeConfig
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.repository.AppInfo
+import com.studio.shizutools.data.repository.AppManagerRepository
 import com.studio.shizutools.ui.theme.StatusGreen
 import com.studio.shizutools.ui.theme.StatusRed
 import com.studio.shizutools.util.AppIconCache
@@ -90,8 +91,11 @@ fun LightFloatingFolderView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var pinnedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    val cachedInitialApps: List<AppInfo> = remember {
+        AppManagerRepository.globalCachedAppList?.filter { it.isPinned } ?: emptyList<AppInfo>()
+    }
+    var pinnedApps by remember { mutableStateOf<List<AppInfo>>(cachedInitialApps) }
+    var isLoading by remember { mutableStateOf<Boolean>(cachedInitialApps.isEmpty()) }
     var launchingPkg by remember { mutableStateOf<String?>(null) }
 
     // If no explicit theme passed, reactively collect user's active theme from DataStore
@@ -178,9 +182,9 @@ fun LightFloatingFolderView(
         // Modern Translucent Frosted Glass Card
         Card(
             modifier = Modifier
-                .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .widthIn(max = activeConfig.windowWidthDp.dp)
+                .width(activeConfig.windowWidthDp.dp)
+                .height(activeConfig.maxHeightDp.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -195,12 +199,12 @@ fun LightFloatingFolderView(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .background(activeConfig.backgroundBrush)
                     .padding(horizontal = activeConfig.cardPaddingDp.dp, vertical = activeConfig.cardPaddingDp.dp)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     // Header: Render based on headerLayout (STANDARD, COMPACT, MINIMAL)
                     if (activeConfig.headerLayout == "MINIMAL") {
@@ -480,76 +484,75 @@ fun LightFloatingFolderView(
                         }
                     }
 
-                    if (isLoading) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isLoading && pinnedApps.isEmpty()) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(28.dp),
                                 color = activeConfig.accentColor,
                                 strokeWidth = 2.5.dp
                             )
-                        }
-                    } else if (pinnedApps.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp, horizontal = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "No Pinned Apps",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = activeConfig.titleColor
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Pin apps inside Open App to access them quickly here.",
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 16.sp,
-                                color = activeConfig.subtitleColor
-                            )
-                        }
-                    } else {
-                        // Content-Hugging Chunked Grid: Uses user's configured gridColumns
-                        val columns = activeConfig.gridColumns
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = activeConfig.maxHeightDp.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            val rows = pinnedApps.chunked(columns)
-                            rows.forEach { rowApps ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    rowApps.forEach { appInfo ->
-                                        Box(
-                                            modifier = Modifier.weight(1f),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            LightFolderAppGridItem(
-                                                appInfo = appInfo,
-                                                themeConfig = activeConfig,
-                                                isLaunching = launchingPkg == appInfo.packageName,
-                                                onClick = {
-                                                    launchingPkg = appInfo.packageName
-                                                    onAppClick(appInfo)
-                                                }
-                                            )
+                        } else if (pinnedApps.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp, horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "No Pinned Apps",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = activeConfig.titleColor
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Pin apps inside Open App to access them quickly here.",
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 16.sp,
+                                    color = activeConfig.subtitleColor
+                                )
+                            }
+                        } else {
+                            val columns = activeConfig.gridColumns
+                            val scrollState = rememberScrollState()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                val rows = pinnedApps.chunked(columns)
+                                rows.forEach { rowApps ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        rowApps.forEach { appInfo ->
+                                            Box(
+                                                modifier = Modifier.weight(1f),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                LightFolderAppGridItem(
+                                                    appInfo = appInfo,
+                                                    themeConfig = activeConfig,
+                                                    isLaunching = launchingPkg == appInfo.packageName,
+                                                    onClick = {
+                                                        launchingPkg = appInfo.packageName
+                                                        onAppClick(appInfo)
+                                                    }
+                                                )
+                                            }
                                         }
-                                    }
-                                    // Balance spacing if last row has fewer than columns items
-                                    repeat(columns - rowApps.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                        repeat(columns - rowApps.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
