@@ -19,7 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.example.R
+import com.studio.shizutools.R
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.shizuku.ShizukuManager

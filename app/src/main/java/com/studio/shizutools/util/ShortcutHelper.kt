@@ -9,7 +9,7 @@ import android.graphics.drawable.Drawable
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import com.example.R
+import com.studio.shizutools.R
 
 object ShortcutHelper {
 

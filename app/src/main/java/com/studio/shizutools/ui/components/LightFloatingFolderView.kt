@@ -92,7 +92,12 @@ fun LightFloatingFolderView(
 ) {
     val context = LocalContext.current
     val cachedInitialApps: List<AppInfo> = remember {
-        AppManagerRepository.globalCachedAppList?.filter { it.isPinned } ?: emptyList<AppInfo>()
+        val memorySnapshot = com.studio.shizutools.util.PinnedSnapshotCache.getImmediate()
+        if (memorySnapshot.isNotEmpty()) {
+            memorySnapshot
+        } else {
+            AppManagerRepository.globalCachedAppList?.filter { it.isPinned } ?: emptyList<AppInfo>()
+        }
     }
     var pinnedApps by remember { mutableStateOf<List<AppInfo>>(cachedInitialApps) }
     var isLoading by remember { mutableStateOf<Boolean>(cachedInitialApps.isEmpty()) }
@@ -157,6 +162,7 @@ fun LightFloatingFolderView(
                     )
                 }
 
+                com.studio.shizutools.util.PinnedSnapshotCache.update(list)
                 withContext(Dispatchers.Main) {
                     pinnedApps = list
                     isLoading = false

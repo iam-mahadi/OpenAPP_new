@@ -6,6 +6,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -36,14 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.ui.theme.ActiveBadgeBg
 import com.studio.shizutools.ui.theme.ActiveBadgeText
@@ -60,7 +60,18 @@ fun AppItemCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val cachedBitmap = remember(appInfo.packageName) { AppIconCache.get(appInfo.packageName) }
+    val iconBitmap = remember(appInfo.packageName) {
+        AppIconCache.get(appInfo.packageName) ?: run {
+            try {
+                val d = context.packageManager.getApplicationIcon(appInfo.packageName)
+                val bmp = AppIconCache.drawableToBitmap(d)
+                AppIconCache.put(appInfo.packageName, bmp)
+                bmp
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
 
     Card(
         modifier = modifier
@@ -78,14 +89,14 @@ fun AppItemCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(16.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(12.dp)
         ) {
-            // App Icon using LruCache / Coil with RAM & disk cache for zero lag
+            // App Icon using LruCache for zero lag
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -93,15 +104,11 @@ fun AppItemCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                val iconData = cachedBitmap ?: appInfo.icon
-                if (iconData != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(iconData)
-                            .crossfade(true)
-                            .build(),
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap.asImageBitmap(),
                         contentDescription = appInfo.appName,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 } else {
                     Icon(

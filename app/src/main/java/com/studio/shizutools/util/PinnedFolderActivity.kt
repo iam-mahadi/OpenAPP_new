@@ -55,8 +55,11 @@ class PinnedFolderActivity : ComponentActivity() {
         // 2. Fallback: Render Light Theme Floating Folder directly in Activity
         try {
             window.setBackgroundDrawableResource(android.R.color.transparent)
+            val (targetWidth, targetHeight) = FloatingWindowFastPrefs.getTargetDimensions(this)
+            window.setLayout(targetWidth, targetHeight)
+            window.setGravity(android.view.Gravity.CENTER)
         } catch (e: Exception) {
-            Log.e("PinnedFolderActivity", "Error setting window background", e)
+            Log.e("PinnedFolderActivity", "Error setting window layout", e)
         }
 
         setContent {

@@ -8,12 +8,17 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AppDao {
     @Query("SELECT * FROM app_entities ORDER BY isPinned DESC, appName ASC")
     fun getAllApps(): Flow<List<AppEntity>>
+
+    @Query("SELECT * FROM app_entities ORDER BY isPinned DESC, appName ASC")
+    suspend fun getAllAppsSync(): List<AppEntity>
 
     @Query("SELECT * FROM app_entities WHERE isPinned = 1 ORDER BY appName ASC")
     fun getPinnedApps(): Flow<List<AppEntity>>
@@ -50,6 +55,9 @@ interface AppDao {
 interface PinnedAppDao {
     @Query("SELECT * FROM pinned_apps ORDER BY displayOrder ASC, pinnedAt DESC")
     fun getAllPinnedApps(): Flow<List<PinnedAppEntity>>
+
+    @Query("SELECT * FROM pinned_apps ORDER BY displayOrder ASC, pinnedAt DESC")
+    suspend fun getAllPinnedAppsSync(): List<PinnedAppEntity>
 
     @Query("SELECT EXISTS(SELECT 1 FROM pinned_apps WHERE packageName = :packageName)")
     fun isPinned(packageName: String): Flow<Boolean>
@@ -95,9 +103,15 @@ interface FreezeHistoryDao {
     suspend fun clearHistory()
 }
 
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_pinned_apps_displayOrder ON pinned_apps(displayOrder)")
+    }
+}
+
 @Database(
     entities = [AppEntity::class, PinnedAppEntity::class, FreezeHistoryEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -115,7 +129,11 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "shizutools.db"
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

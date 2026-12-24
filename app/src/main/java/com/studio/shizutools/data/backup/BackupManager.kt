@@ -53,7 +53,7 @@ object BackupManager {
             val historyList = db.freezeHistoryDao().getRecentHistory().first()
 
             val json = JSONObject().apply {
-                put("version", 2)
+                put("version", 3)
                 put("timestamp", System.currentTimeMillis())
 
                 // User settings

@@ -5,13 +5,13 @@ plugins {
 }
 
 android {
-    namespace = "com.example"
+    namespace = "com.studio.shizutools"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.studio.openapp"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -56,11 +56,13 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true
+        aidl = true
+        buildConfig = true
     }
 }
 
@@ -77,6 +79,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
 
+    // Immutable Collections for Compose stability
+    implementation(libs.kotlinx.collections.immutable)
+
     // Room
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
@@ -84,9 +89,6 @@ dependencies {
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)
-
-    // Coil
-    implementation(libs.coil.compose)
 
     // Shizuku
     implementation(libs.shizuku.api)

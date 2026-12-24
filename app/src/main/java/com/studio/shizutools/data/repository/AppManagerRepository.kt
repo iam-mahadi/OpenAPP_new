@@ -83,15 +83,16 @@ class AppManagerRepository(
     val pinnedAppsFlow: Flow<List<AppInfo>> = combine(
         pinnedAppDao.getAllPinnedApps(),
         appDao.getAllApps(),
-        TempLaunchService.activeTempPackage
-    ) { pinnedEntities: List<PinnedAppEntity>, dbEntities: List<AppEntity>, activePkg: String? ->
+        TempLaunchService.activeSessionsFlow
+    ) { pinnedEntities: List<PinnedAppEntity>, dbEntities: List<AppEntity>, activeSessions: List<com.studio.shizutools.service.ActiveTempSession> ->
         val dbAppsMap = dbEntities.associateBy { it.packageName }
+        val activePkgs = activeSessions.map { it.packageName }.toSet()
         val pm = context.packageManager
 
-        pinnedEntities.map { pinned ->
+        val list = pinnedEntities.map { pinned ->
             val pkg = pinned.packageName
             val entity = dbAppsMap[pkg]
-            val isTempActive = activePkg == pkg
+            val isTempActive = pkg in activePkgs
             val isFrozen = if (isTempActive) false else (entity?.isFrozen ?: false)
 
             val appName = entity?.appName ?: run {
@@ -128,20 +129,23 @@ class AppManagerRepository(
                 versionName = entity?.versionName ?: "1.0"
             )
         }
+        com.studio.shizutools.util.PinnedSnapshotCache.update(list)
+        list
     }.flowOn(Dispatchers.IO)
 
     // 0ms Startup Flow reading directly from Room Database SQLite cache
     val cachedAppsFlow: Flow<List<AppInfo>> = combine(
         appDao.getAllApps(),
         pinnedAppEntities,
-        TempLaunchService.activeTempPackage
-    ) { dbEntities: List<AppEntity>, pinnedList: List<PinnedAppEntity>, activePkg: String? ->
+        TempLaunchService.activeSessionsFlow
+    ) { dbEntities: List<AppEntity>, pinnedList: List<PinnedAppEntity>, activeSessions: List<com.studio.shizutools.service.ActiveTempSession> ->
         val pinnedSet = pinnedList.map { it.packageName }.toSet()
+        val activePkgs = activeSessions.map { it.packageName }.toSet()
         val pm = context.packageManager
 
         val resultList = dbEntities.map { entity ->
             val isPinned = pinnedSet.contains(entity.packageName) || entity.isPinned
-            val isTempActive = activePkg == entity.packageName
+            val isTempActive = entity.packageName in activePkgs
             val isFrozenState = if (isTempActive) false else entity.isFrozen
 
             // Efficient Icon retrieve: checks RAM LruCache first; if null, loads & caches

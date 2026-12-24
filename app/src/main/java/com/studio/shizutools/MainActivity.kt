@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
 
         // 2. Initialize Shizuku Manager & Auto Permission Request
         try {
-            ShizukuManager.init()
+            ShizukuManager.init(applicationContext)
             if (ShizukuManager.isServiceRunning.value && !ShizukuManager.hasPermission.value) {
                 ShizukuManager.requestPermission()
             }
@@ -134,10 +134,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        try {
-            ShizukuManager.cleanup()
-        } catch (t: Throwable) {
-            android.util.Log.e("MainActivity", "Error in onDestroy Shizuku cleanup", t)
-        }
+        // Do NOT cleanup ShizukuManager here; it is application-scoped to keep background services and shortcuts alive
     }
 }
