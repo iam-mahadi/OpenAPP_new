@@ -1,6 +1,7 @@
 package com.studio.shizutools.data.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "app_entities")
@@ -14,7 +15,10 @@ data class AppEntity(
     val lastUpdated: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "pinned_apps")
+@Entity(
+    tableName = "pinned_apps",
+    indices = [Index(value = ["displayOrder"])]
+)
 data class PinnedAppEntity(
     @PrimaryKey val packageName: String,
     val pinnedAt: Long = System.currentTimeMillis(),

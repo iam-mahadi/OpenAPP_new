@@ -131,6 +131,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "shizutools.db"
                 )
                     .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigrationOnDowngrade()
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

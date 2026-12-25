@@ -12,8 +12,7 @@ import kotlin.system.exitProcess
 class OpenAppShellService : IOpenAppShellService.Stub() {
 
     override fun destroy() {
-        Log.d(TAG, "OpenAppShellService destroying process")
-        exitProcess(0)
+        Log.d(TAG, "OpenAppShellService destroy called")
     }
 
     override fun setPackageEnabled(packageName: String, enabled: Boolean): Int {

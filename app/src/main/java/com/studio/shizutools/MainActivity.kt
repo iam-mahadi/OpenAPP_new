@@ -35,19 +35,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // 1. Initialize DB & Repositories safely
-        try {
-            database = AppDatabase.getInstance(applicationContext)
-            preferencesRepository = UserPreferencesRepository(applicationContext)
-            appManagerRepository = AppManagerRepository(
-                context = applicationContext,
-                appDao = database.appDao(),
-                pinnedAppDao = database.pinnedAppDao(),
-                freezeHistoryDao = database.freezeHistoryDao()
-            )
+        // 1. Initialize DB & Repositories safely with guaranteed initialization
+        database = try {
+            AppDatabase.getInstance(applicationContext)
         } catch (t: Throwable) {
-            android.util.Log.e("MainActivity", "Error initializing repositories", t)
+            android.util.Log.e("MainActivity", "Error getting database instance, fallback to rebuild", t)
+            Room.databaseBuilder(applicationContext, AppDatabase::class.java, "shizutools.db")
+                .fallbackToDestructiveMigration()
+                .build()
         }
+        preferencesRepository = UserPreferencesRepository(applicationContext)
+        appManagerRepository = AppManagerRepository(
+            context = applicationContext,
+            appDao = database.appDao(),
+            pinnedAppDao = database.pinnedAppDao(),
+            freezeHistoryDao = database.freezeHistoryDao()
+        )
 
         // 2. Initialize Shizuku Manager & Auto Permission Request
         try {

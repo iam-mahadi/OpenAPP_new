@@ -77,21 +77,21 @@ class HomeViewModel(
         preferencesRepository.userSettingsFlow,
         _customPinnedAppsOrder
     ) { args: Array<Any?> ->
-        val devInfo = args[0] as DeviceInfo?
-        val shizukuRunning = args[1] as Boolean
-        val shizukuPerm = args[2] as Boolean
+        val devInfo = args[0] as? DeviceInfo
+        val shizukuRunning = (args[1] as? Boolean) ?: false
+        val shizukuPerm = (args[2] as? Boolean) ?: false
         @Suppress("UNCHECKED_CAST")
-        val appsList = args[3] as List<AppInfo>
+        val appsList = (args[3] as? List<AppInfo>) ?: emptyList()
         @Suppress("UNCHECKED_CAST")
-        val dbPinnedList = args[4] as List<AppInfo>
-        val freezeCount = args[5] as Int
-        val tempPkg = args[6] as String?
-        val remSecs = args[7] as Int
+        val dbPinnedList = (args[4] as? List<AppInfo>) ?: emptyList()
+        val freezeCount = (args[5] as? Int) ?: 0
+        val tempPkg = args[6] as? String
+        val remSecs = (args[7] as? Int) ?: 0
         @Suppress("UNCHECKED_CAST")
-        val sessionsList = args[8] as List<com.studio.shizutools.service.ActiveTempSession>
-        val settings = args[9] as UserSettings
+        val sessionsList = (args[8] as? List<com.studio.shizutools.service.ActiveTempSession>) ?: emptyList()
+        val settings = (args[9] as? UserSettings) ?: UserSettings()
         @Suppress("UNCHECKED_CAST")
-        val customOrderList = args[10] as List<AppInfo>?
+        val customOrderList = args[10] as? List<AppInfo>
 
         val pinnedAppsList = customOrderList ?: dbPinnedList
 

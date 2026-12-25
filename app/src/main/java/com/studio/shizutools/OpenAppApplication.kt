@@ -7,6 +7,7 @@ import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.shizuku.ShizukuManager
 import com.studio.shizutools.util.AppIconCache
 import com.studio.shizutools.util.PinnedSnapshotCache
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,12 +15,16 @@ import kotlinx.coroutines.launch
 
 class OpenAppApplication : Application() {
 
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w("OpenAppApplication", "Caught background exception in applicationScope", throwable)
+    }
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
 
-        // 1. Install Global Safe Uncaught Exception Handler
+        // 1. Safe Uncaught Exception Handler to prevent instantaneous crashes
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             Log.e("OpenAppApplication", "Uncaught exception on thread: ${thread.name}", throwable)
@@ -33,7 +38,7 @@ class OpenAppApplication : Application() {
             Log.e("OpenAppApplication", "Failed to initialize ShizukuManager", t)
         }
 
-        // 3. Pre-initialize AppDatabase and pre-warm PinnedSnapshotCache asynchronously
+        // 3. Pre-warm PinnedSnapshotCache asynchronously on IO dispatcher
         applicationScope.launch {
             try {
                 val db = AppDatabase.getInstance(this@OpenAppApplication)
@@ -50,7 +55,6 @@ class OpenAppApplication : Application() {
                         pkg
                     }
 
-                    // Pre-warm icon cache if available
                     if (AppIconCache.get(pkg) == null) {
                         try {
                             val iconDrawable = pm.getApplicationIcon(pkg)
