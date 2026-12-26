@@ -1,5 +1,6 @@
 package com.studio.shizutools.service
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,7 +28,8 @@ import com.studio.shizutools.ui.components.LightFloatingFolderView
 import com.studio.shizutools.util.PinnedFolderActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,7 +40,7 @@ import kotlinx.coroutines.withContext
  */
 class PinnedFolderOverlayService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var windowManager: WindowManager? = null
     private var overlayView: ComposeView? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
@@ -135,6 +137,20 @@ class PinnedFolderOverlayService : Service() {
                 gravity = Gravity.CENTER
             }
 
+            // Android 12+ Hardware Window Blur if supported and not a low RAM device
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val isLowRam = am?.isLowRamDevice == true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam) {
+                try {
+                    if (windowManager?.isCrossWindowBlurEnabled == true) {
+                        layoutParams.flags = layoutParams.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                        layoutParams.blurBehindRadius = (18 * resources.displayMetrics.density).toInt()
+                    }
+                } catch (t: Throwable) {
+                    Log.d("PinnedFolderOverlay", "Window blur not available: ${t.message}")
+                }
+            }
+
             val composeView = ComposeView(this).apply {
                 setViewTreeLifecycleOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
@@ -184,7 +200,8 @@ class PinnedFolderOverlayService : Service() {
                         context = applicationContext,
                         packageName = appInfo.packageName,
                         timeoutMinutes = settings.timeoutMinutes,
-                        autoFreezeRecent = settings.autoDisableOnRecentClear
+                        autoFreezeRecent = settings.autoDisableOnRecentClear,
+                        showNotification = settings.showPersistentNotification
                     )
                 } catch (e: Exception) {
                     Log.e("PinnedFolderOverlay", "Failed to start TempLaunchService", e)
@@ -225,8 +242,9 @@ class PinnedFolderOverlayService : Service() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         dismissSystemOverlay()
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     private fun createNotificationChannel() {

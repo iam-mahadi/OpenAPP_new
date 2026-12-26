@@ -8,7 +8,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,15 +34,16 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -57,15 +62,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.ui.theme.ActiveBadgeBg
+import com.studio.shizutools.ui.theme.ActiveBadgeBgDark
 import com.studio.shizutools.ui.theme.FrozenBadgeBg
+import com.studio.shizutools.ui.theme.FrozenBadgeBgDark
 import com.studio.shizutools.util.AppIconCache
 
 /**
  * Compact single-row Material 3 card for pinned apps with dedicated play button,
- * corner status indicator dot, package copy on long-press, and anchored M3 dropdown menu.
- * Uses zero-overhead local bitmap rendering (no Coil dependency).
+ * corner high-contrast status indicator dot, package copy on long-press,
+ * and modern M3 ModalBottomSheet for one-handed 48dp+ actions.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PinnedAppCard(
     appInfo: AppInfo,
@@ -77,7 +84,9 @@ fun PinnedAppCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showMenu by remember { mutableStateOf(false) }
+    var showBottomSheet by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = isSystemInDarkTheme()
 
     // Direct RAM Bitmap retrieval without Coil overhead
     val iconBitmap = remember(appInfo.packageName) {
@@ -165,20 +174,25 @@ fun PinnedAppCard(
                     }
                 }
 
-                // Corner status indicator dot
-                val statusDotColor = if (appInfo.isFrozen) FrozenBadgeBg else ActiveBadgeBg
+                // High-contrast corner status indicator dot
+                val statusDotColor = if (isDark) {
+                    if (appInfo.isFrozen) FrozenBadgeBgDark else ActiveBadgeBgDark
+                } else {
+                    if (appInfo.isFrozen) FrozenBadgeBg else ActiveBadgeBg
+                }
                 Box(
                     modifier = Modifier
                         .size(11.dp)
                         .align(Alignment.BottomEnd)
                         .clip(CircleShape)
                         .background(statusDotColor)
+                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // App Name & Package Info
+            // App Name & Status Info
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center
@@ -218,70 +232,173 @@ fun PinnedAppCard(
                 )
             }
 
-            // Anchored M3 Dropdown Menu Anchor
-            Box {
-                IconButton(
-                    onClick = { showMenu = true },
-                    modifier = Modifier.testTag("btn_more_${appInfo.packageName}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More options for ${appInfo.appName}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            // More Options Button (Triggers M3 ModalBottomSheet)
+            IconButton(
+                onClick = { showBottomSheet = true },
+                modifier = Modifier.testTag("btn_more_${appInfo.packageName}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More options for ${appInfo.appName}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false }
+    // Modern Material 3 ModalBottomSheet with 48dp touch targets
+    if (showBottomSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showBottomSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Header in sheet
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Create Shortcut") },
-                        onClick = {
-                            showMenu = false
-                            onCreateShortcut()
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.AddHome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Copy Package Name") },
-                        onClick = {
-                            showMenu = false
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
-                            clipboard.setPrimaryClip(clip)
-                            Toast.makeText(context, "Copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.ContentCopy,
-                                contentDescription = null
-                            )
-                        }
-                    )
-                    if (onUnpin != null) {
-                        DropdownMenuItem(
-                            text = { Text("Unpin from Folder") },
-                            onClick = {
-                                showMenu = false
-                                onUnpin()
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.PushPin,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            }
+                    if (iconBitmap != null) {
+                        Image(
+                            bitmap = iconBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = appInfo.appName,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = appInfo.packageName,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+
+                BottomSheetOptionItem(
+                    icon = Icons.Default.PlayArrow,
+                    title = "Launch Temporarily",
+                    subtitle = "Unfreeze with automatic timer countdown",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        showBottomSheet = false
+                        onTempLaunch()
+                    }
+                )
+
+                BottomSheetOptionItem(
+                    icon = Icons.Default.AddHome,
+                    title = "Create Home Shortcut",
+                    subtitle = "Add 1-tap temporary launch icon to home screen",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        showBottomSheet = false
+                        onCreateShortcut()
+                    }
+                )
+
+                BottomSheetOptionItem(
+                    icon = Icons.Default.ContentCopy,
+                    title = "Copy Package Name",
+                    subtitle = appInfo.packageName,
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = {
+                        showBottomSheet = false
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
+                        clipboard.setPrimaryClip(clip)
+                        Toast.makeText(context, "Copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
+                    }
+                )
+
+                if (onUnpin != null) {
+                    BottomSheetOptionItem(
+                        icon = Icons.Default.PushPin,
+                        title = "Unpin from Folder",
+                        subtitle = "Remove app from floating folder",
+                        iconTint = MaterialTheme.colorScheme.error,
+                        titleColor = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            showBottomSheet = false
+                            onUnpin()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomSheetOptionItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    iconTint: androidx.compose.ui.graphics.Color,
+    titleColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = iconTint.copy(alpha = 0.12f),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = titleColor
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

@@ -189,6 +189,14 @@ fun AppsScreen(
             ) {
                 item {
                     FilterChip(
+                        selected = uiState.userAppsOnly,
+                        onClick = { viewModel.onToggleUserAppsOnly() },
+                        label = { Text(if (uiState.userAppsOnly) "User Apps" else "All + System") },
+                        modifier = Modifier.testTag("filter_chip_user_only")
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = uiState.selectedFilter == AppFilter.ALL,
                         onClick = { viewModel.onFilterSelect(AppFilter.ALL) },
                         label = { Text("All (${uiState.totalCount})") },

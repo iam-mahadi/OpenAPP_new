@@ -35,9 +35,10 @@
 -keep class androidx.datastore.** { *; }
 -keep interface androidx.datastore.** { *; }
 
-# Coil Image Loader
--keep class coil.** { *; }
--keep interface coil.** { *; }
+# AIDL, Services & Shizuku
+-keep class * extends android.os.IInterface { *; }
+-keep class com.studio.shizutools.shizuku.** { *; }
+-keep class com.studio.shizutools.service.** { *; }
 
 # Preserve line numbers for stack traces
 -keepattributes SourceFile,LineNumberTable

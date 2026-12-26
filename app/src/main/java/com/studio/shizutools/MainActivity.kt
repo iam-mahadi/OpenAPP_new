@@ -52,9 +52,9 @@ class MainActivity : ComponentActivity() {
             freezeHistoryDao = database.freezeHistoryDao()
         )
 
-        // 2. Initialize Shizuku Manager & Auto Permission Request
+        // 2. Check Shizuku status & auto-request permission (already initialized in OpenAppApplication)
         try {
-            ShizukuManager.init(applicationContext)
+            ShizukuManager.checkStatus()
             if (ShizukuManager.isServiceRunning.value && !ShizukuManager.hasPermission.value) {
                 ShizukuManager.requestPermission()
             }

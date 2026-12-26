@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -29,10 +31,27 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            val ksFile = rootProject.file("keystore.properties")
+            if (ksFile.exists()) {
+                val ksProps = Properties().apply { ksFile.inputStream().use { load(it) } }
+                val storePath = ksProps.getProperty("storeFile")
+                if (!storePath.isNullOrBlank()) {
+                    storeFile = file(storePath)
+                    storePassword = ksProps.getProperty("storePassword")
+                    keyAlias = ksProps.getProperty("keyAlias")
+                    keyPassword = ksProps.getProperty("keyPassword")
+                } else {
+                    storeFile = file("${rootDir}/debug.keystore")
+                    storePassword = "android"
+                    keyAlias = "androiddebugkey"
+                    keyPassword = "android"
+                }
+            } else {
+                storeFile = file("${rootDir}/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
         val debugConfig by registering {
             storeFile = file("${rootDir}/debug.keystore")
@@ -44,7 +63,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

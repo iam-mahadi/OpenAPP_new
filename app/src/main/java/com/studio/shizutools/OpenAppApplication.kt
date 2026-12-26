@@ -6,6 +6,7 @@ import com.studio.shizutools.data.db.AppDatabase
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.shizuku.ShizukuManager
 import com.studio.shizutools.util.AppIconCache
+import com.studio.shizutools.util.FloatingFastConfig
 import com.studio.shizutools.util.PinnedSnapshotCache
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -24,21 +25,25 @@ class OpenAppApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // 1. Safe Uncaught Exception Handler to prevent instantaneous crashes
+        // 1. Safe Uncaught Exception Handler
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             Log.e("OpenAppApplication", "Uncaught exception on thread: ${thread.name}", throwable)
             defaultHandler?.uncaughtException(thread, throwable)
         }
 
-        // 2. Initialize ShizukuManager with application context
+        // 2. Initialize Low-RAM aware Icon Cache & Frame-0 Fast Config
+        AppIconCache.init(this)
+        FloatingFastConfig.warmUp(this)
+
+        // 3. Initialize ShizukuManager once at application scope
         try {
             ShizukuManager.init(this)
         } catch (t: Throwable) {
             Log.e("OpenAppApplication", "Failed to initialize ShizukuManager", t)
         }
 
-        // 3. Pre-warm PinnedSnapshotCache asynchronously on IO dispatcher
+        // 4. Pre-warm PinnedSnapshotCache asynchronously on IO dispatcher
         applicationScope.launch {
             try {
                 val db = AppDatabase.getInstance(this@OpenAppApplication)
@@ -81,5 +86,10 @@ class OpenAppApplication : Application() {
                 Log.w("OpenAppApplication", "Error pre-warming pinned snapshot cache", t)
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AppIconCache.onTrimMemory(level)
     }
 }

@@ -197,7 +197,7 @@ class AppManagerRepository(
 
         try {
             val pm = context.packageManager
-            val installedPackages = pm.getInstalledPackages(PackageManager.GET_META_DATA)
+            val installedPackages = pm.getInstalledPackages(0)
             val selfPackageName = context.packageName
 
             val allValidPkgs = installedPackages.filter { pkgInfo ->
@@ -309,7 +309,7 @@ class AppManagerRepository(
 
     suspend fun freezeApp(packageName: String, appName: String): Boolean = withContext(Dispatchers.IO) {
         val res = ShizukuManager.freezeApp(packageName)
-        if (res.success || !ShizukuManager.isServiceRunning.value) {
+        if (res.success) {
             appDao.updateFreezeState(packageName, true)
             freezeHistoryDao.insertHistory(
                 FreezeHistoryEntity(
@@ -325,7 +325,7 @@ class AppManagerRepository(
 
     suspend fun unfreezeApp(packageName: String, appName: String): Boolean = withContext(Dispatchers.IO) {
         val res = ShizukuManager.unfreezeApp(packageName)
-        if (res.success || !ShizukuManager.isServiceRunning.value) {
+        if (res.success) {
             appDao.updateFreezeState(packageName, false)
             freezeHistoryDao.insertHistory(
                 FreezeHistoryEntity(

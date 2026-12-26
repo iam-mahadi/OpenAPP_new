@@ -130,6 +130,14 @@ fun FloatingThemeSettingsCard(
         mutableIntStateOf(if (settings.floatingThemePreset == FloatingThemeConfig.PRESET_CUSTOM) 1 else 0)
     }
 
+    // Local buffered slider states to prevent DataStore disk writes on every drag frame
+    var localMaxHeight by remember(settings.floatingMaxHeightDp) { mutableIntStateOf(settings.floatingMaxHeightDp) }
+    var localOpacity by remember(settings.floatingBgOpacity) { mutableStateOf(settings.floatingBgOpacity) }
+    var localWindowWidth by remember(settings.floatingWindowWidthDp) { mutableIntStateOf(settings.floatingWindowWidthDp) }
+    var localIconScale by remember(settings.floatingIconScaleDp) { mutableIntStateOf(settings.floatingIconScaleDp) }
+    var localCardPadding by remember(settings.floatingCardPaddingDp) { mutableIntStateOf(settings.floatingCardPaddingDp) }
+    var localScrimDim by remember(settings.floatingScrimDim) { mutableStateOf(settings.floatingScrimDim) }
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -563,15 +571,16 @@ fun FloatingThemeSettingsCard(
                                 )
                             }
                             Text(
-                                text = "${settings.floatingMaxHeightDp} dp",
+                                text = "$localMaxHeight dp",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.floatingMaxHeightDp.toFloat(),
-                            onValueChange = { onMaxHeightChanged(it.toInt()) },
+                            value = localMaxHeight.toFloat(),
+                            onValueChange = { localMaxHeight = it.toInt() },
+                            onValueChangeFinished = { onMaxHeightChanged(localMaxHeight) },
                             valueRange = 260f..580f,
                             steps = 15,
                             colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary),
@@ -708,15 +717,16 @@ fun FloatingThemeSettingsCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${(settings.floatingBgOpacity * 100).toInt()}%",
+                                text = "${(localOpacity * 100).toInt()}%",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.floatingBgOpacity,
-                            onValueChange = onOpacityChanged,
+                            value = localOpacity,
+                            onValueChange = { localOpacity = it },
+                            onValueChangeFinished = { onOpacityChanged(localOpacity) },
                             valueRange = 0.20f..1.0f,
                             steps = 15,
                             colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary)
@@ -740,15 +750,16 @@ fun FloatingThemeSettingsCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${settings.floatingWindowWidthDp} dp",
+                                text = "$localWindowWidth dp",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.floatingWindowWidthDp.toFloat(),
-                            onValueChange = { onWindowWidthChanged(it.toInt()) },
+                            value = localWindowWidth.toFloat(),
+                            onValueChange = { localWindowWidth = it.toInt() },
+                            onValueChangeFinished = { onWindowWidthChanged(localWindowWidth) },
                             valueRange = 280f..400f,
                             steps = 11,
                             colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary)
@@ -767,15 +778,16 @@ fun FloatingThemeSettingsCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${settings.floatingIconScaleDp} dp",
+                                text = "$localIconScale dp",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.floatingIconScaleDp.toFloat(),
-                            onValueChange = { onIconScaleChanged(it.toInt()) },
+                            value = localIconScale.toFloat(),
+                            onValueChange = { localIconScale = it.toInt() },
+                            onValueChangeFinished = { onIconScaleChanged(localIconScale) },
                             valueRange = 44f..64f,
                             steps = 9,
                             colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary)
@@ -815,15 +827,16 @@ fun FloatingThemeSettingsCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${settings.floatingCardPaddingDp} dp",
+                                text = "$localCardPadding dp",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.floatingCardPaddingDp.toFloat(),
-                            onValueChange = { onCardPaddingChanged(it.toInt()) },
+                            value = localCardPadding.toFloat(),
+                            onValueChange = { localCardPadding = it.toInt() },
+                            onValueChangeFinished = { onCardPaddingChanged(localCardPadding) },
                             valueRange = 10f..24f,
                             steps = 6,
                             colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary)
@@ -842,15 +855,16 @@ fun FloatingThemeSettingsCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${(settings.floatingScrimDim * 100).toInt()}%",
+                                text = "${(localScrimDim * 100).toInt()}%",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.floatingScrimDim,
-                            onValueChange = onScrimDimChanged,
+                            value = localScrimDim,
+                            onValueChange = { localScrimDim = it },
+                            onValueChangeFinished = { onScrimDimChanged(localScrimDim) },
                             valueRange = 0.0f..0.60f,
                             steps = 11,
                             colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary)

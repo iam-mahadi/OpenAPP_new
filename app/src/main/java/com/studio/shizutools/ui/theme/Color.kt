@@ -22,8 +22,14 @@ val LightOutline = Color(0xFFCAC4D0)
 val StatusGreen = Color(0xFF24A844)
 val StatusRed = Color(0xFFB3261E)
 val StatusOrange = Color(0xFFF59E0B)
+
 val FrozenBadgeBg = Color(0xFFF2B8B5)
 val FrozenBadgeText = Color(0xFF601410)
 val ActiveBadgeBg = Color(0xFFC2E7FF)
 val ActiveBadgeText = Color(0xFF004A77)
 
+// High-contrast tonal colors for Dark Mode
+val FrozenBadgeBgDark = Color(0xFF93000A)
+val FrozenBadgeTextDark = Color(0xFFFFB4AB)
+val ActiveBadgeBgDark = Color(0xFF14532D)
+val ActiveBadgeTextDark = Color(0xFF86EFAC)

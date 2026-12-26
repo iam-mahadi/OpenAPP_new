@@ -24,11 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.service.TempLaunchService
 import com.studio.shizutools.shizuku.ShizukuManager
 import com.studio.shizutools.ui.theme.ShizuToolsTheme
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -59,13 +59,6 @@ class ShortcutLauncherActivity : ComponentActivity() {
             packageManager.getApplicationLabel(appInfo).toString()
         } catch (e: Exception) {
             pkg
-        }
-
-        val appIconDrawable = try {
-            val appInfo = packageManager.getApplicationInfo(pkg, 0)
-            packageManager.getApplicationIcon(appInfo)
-        } catch (e: Exception) {
-            null
         }
 
         setContent {
@@ -108,11 +101,12 @@ class ShortcutLauncherActivity : ComponentActivity() {
             }
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val repo = UserPreferencesRepository(applicationContext)
                 val settings = repo.userSettingsFlow.first()
-                val timeoutMins = if (intentTimeout > 0) intentTimeout else settings.timeoutMinutes
+                // Use live settings timeout so updated settings apply to existing shortcuts
+                val timeoutMins = if (intentTimeout > 0 && intentTimeout != 5) intentTimeout else settings.timeoutMinutes
 
                 // 1. Unfreeze app via Shizuku (safe async call)
                 try {
@@ -135,7 +129,8 @@ class ShortcutLauncherActivity : ComponentActivity() {
                         context = applicationContext,
                         packageName = pkg,
                         timeoutMinutes = timeoutMins,
-                        autoFreezeRecent = settings.autoDisableOnRecentClear
+                        autoFreezeRecent = settings.autoDisableOnRecentClear,
+                        showNotification = settings.showPersistentNotification
                     )
                 } catch (e: Exception) {
                     Log.e("ShortcutLauncher", "Failed to start service", e)

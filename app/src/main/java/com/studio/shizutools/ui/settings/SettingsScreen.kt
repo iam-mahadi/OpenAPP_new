@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -29,7 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Build
@@ -87,7 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -165,7 +166,7 @@ fun SettingsScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 windowInsets = WindowInsets.statusBars,
@@ -178,8 +179,9 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding()),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp),
+                .padding(top = innerPadding.calculateTopPadding())
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Background & Battery Optimization (Prevents Force Stop on Phone & Android TV)
@@ -622,15 +624,25 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        val profileOptions = listOf("BALANCED", "AGGRESSIVE", "BATTERY_SAVER")
+                        val profileOptions = listOf(
+                            "BALANCED" to "Balanced",
+                            "AGGRESSIVE" to "Aggressive",
+                            "BATTERY_SAVER" to "Saver"
+                        )
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            profileOptions.forEachIndexed { index, prof ->
+                            profileOptions.forEachIndexed { index, (profKey, profLabel) ->
                                 SegmentedButton(
-                                    selected = settings.optimizationProfile == prof,
-                                    onClick = { viewModel.setOptimizationProfile(prof) },
+                                    selected = settings.optimizationProfile == profKey,
+                                    onClick = { viewModel.setOptimizationProfile(profKey) },
                                     shape = SegmentedButtonDefaults.itemShape(index = index, count = profileOptions.size)
                                 ) {
-                                    Text(prof.take(4))
+                                    Text(
+                                        text = profLabel,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        fontSize = 12.sp
+                                    )
                                 }
                             }
                         }
@@ -670,7 +682,10 @@ fun SettingsScreen(
                 }
             }
 
-            items(uiState.freezeHistoryList.take(10)) { log ->
+            items(
+                items = uiState.freezeHistoryList.take(10),
+                key = { log -> "${log.id}_${log.packageName}_${log.timestamp}" }
+            ) { log ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(12.dp),
@@ -694,7 +709,8 @@ fun SettingsScreen(
                             )
                         }
 
-                        val dateStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(log.timestamp))
+                        val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+                        val dateStr = remember(log.timestamp) { timeFormatter.format(Date(log.timestamp)) }
                         Text(
                             text = dateStr,
                             fontSize = 11.sp,
@@ -724,7 +740,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Open App v3.2.0-STABLE",
+                            text = "Open App v${com.studio.shizutools.BuildConfig.VERSION_NAME}",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )

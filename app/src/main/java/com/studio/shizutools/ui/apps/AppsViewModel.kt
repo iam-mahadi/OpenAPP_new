@@ -22,6 +22,7 @@ enum class AppFilter {
 data class AppsUiState(
     val searchQuery: String = "",
     val selectedFilter: AppFilter = AppFilter.ALL,
+    val userAppsOnly: Boolean = true,
     val appsList: List<AppInfo> = emptyList(),
     val totalCount: Int = 0,
     val enabledCount: Int = 0,
@@ -42,6 +43,9 @@ class AppsViewModel(
     private val _selectedFilter = MutableStateFlow(AppFilter.ALL)
     val selectedFilter: StateFlow<AppFilter> = _selectedFilter.asStateFlow()
 
+    private val _userAppsOnly = MutableStateFlow(true)
+    val userAppsOnly: StateFlow<Boolean> = _userAppsOnly.asStateFlow()
+
     private val _rawAppsList = MutableStateFlow<List<AppInfo>>(emptyList())
     private val _processingPackages = MutableStateFlow<Set<String>>(emptySet())
     private val _isLoading = MutableStateFlow(true)
@@ -51,26 +55,30 @@ class AppsViewModel(
     val uiState: StateFlow<AppsUiState> = combine(
         _searchQuery,
         _selectedFilter,
+        _userAppsOnly,
         _rawAppsList,
         _processingPackages,
         _isLoading,
         _actionMessage
     ) { args: Array<Any?> ->
-        val query = args[0] as String
-        val filter = args[1] as AppFilter
+        val query = (args[0] as? String) ?: ""
+        val filter = (args[1] as? AppFilter) ?: AppFilter.ALL
+        val onlyUser = (args[2] as? Boolean) ?: true
         @Suppress("UNCHECKED_CAST")
-        val apps = args[2] as List<AppInfo>
+        val apps = (args[3] as? List<AppInfo>) ?: emptyList()
         @Suppress("UNCHECKED_CAST")
-        val processing = args[3] as Set<String>
-        val loading = args[4] as Boolean
-        val message = args[5] as String?
+        val processing = (args[4] as? Set<String>) ?: emptySet()
+        val loading = (args[5] as? Boolean) ?: false
+        val message = args[6] as? String
 
-        val total = apps.size
-        val enabled = apps.count { !it.isFrozen }
-        val frozen = apps.count { it.isFrozen }
-        val pinned = apps.count { it.isPinned }
+        val baseApps = if (onlyUser) apps.filter { !it.isSystemApp || it.isPinned || it.isFrozen } else apps
 
-        val filtered = apps.filter { app ->
+        val total = baseApps.size
+        val enabled = baseApps.count { !it.isFrozen }
+        val frozen = baseApps.count { it.isFrozen }
+        val pinned = baseApps.count { it.isPinned }
+
+        val filtered = baseApps.filter { app ->
             val matchesSearch = query.isEmpty() ||
                     app.appName.contains(query, ignoreCase = true) ||
                     app.packageName.contains(query, ignoreCase = true)
@@ -88,6 +96,7 @@ class AppsViewModel(
         AppsUiState(
             searchQuery = query,
             selectedFilter = filter,
+            userAppsOnly = onlyUser,
             appsList = filtered,
             totalCount = total,
             enabledCount = enabled,
@@ -125,6 +134,10 @@ class AppsViewModel(
 
     fun onFilterSelect(filter: AppFilter) {
         _selectedFilter.value = filter
+    }
+
+    fun onToggleUserAppsOnly() {
+        _userAppsOnly.value = !_userAppsOnly.value
     }
 
     fun toggleFreeze(app: AppInfo) {

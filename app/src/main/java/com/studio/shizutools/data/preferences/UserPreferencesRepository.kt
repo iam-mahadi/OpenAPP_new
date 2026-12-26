@@ -176,88 +176,175 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    private fun syncFastConfig(prefs: Preferences) {
+        val defaultPreset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            FloatingThemeConfig.PRESET_DYNAMIC_MONET
+        } else {
+            FloatingThemeConfig.PRESET_FROSTED_GLASS
+        }
+        com.studio.shizutools.util.FloatingFastConfig.save(
+            context,
+            com.studio.shizutools.util.FloatingFastSnapshot(
+                presetId = prefs[PreferencesKeys.FLOATING_THEME_PRESET] ?: defaultPreset,
+                widthDp = prefs[PreferencesKeys.FLOATING_WINDOW_WIDTH] ?: 340,
+                maxHeightDp = prefs[PreferencesKeys.FLOATING_MAX_HEIGHT] ?: 390,
+                iconTileDp = prefs[PreferencesKeys.FLOATING_ICON_SCALE] ?: 54,
+                columns = prefs[PreferencesKeys.FLOATING_GRID_COLUMNS] ?: 3,
+                opacity = prefs[PreferencesKeys.FLOATING_BG_OPACITY] ?: 0.72f,
+                scrimDim = prefs[PreferencesKeys.FLOATING_SCRIM_DIM] ?: 0.28f,
+                headerTitle = prefs[PreferencesKeys.FLOATING_HEADER_TITLE] ?: "Pinned Apps",
+                showSubtitle = prefs[PreferencesKeys.FLOATING_SHOW_SUBTITLE] ?: false,
+                subtitleText = prefs[PreferencesKeys.FLOATING_SUBTITLE_TEXT] ?: "Auto-freezes after launch",
+                headerLayout = prefs[PreferencesKeys.FLOATING_HEADER_LAYOUT] ?: "STANDARD",
+                cardPaddingDp = prefs[PreferencesKeys.FLOATING_CARD_PADDING] ?: 16,
+                useDynamicColor = prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] ?: (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
+                customBgColor = prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] ?: 0xFFF1F5F9
+            )
+        )
+    }
+
     suspend fun updateFloatingThemePreset(preset: String) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_THEME_PRESET] = preset
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingUseDynamicWallpaperColor(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] = enabled
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingCustomBgColor(colorLong: Long) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] = colorLong
             prefs[PreferencesKeys.FLOATING_THEME_PRESET] = FloatingThemeConfig.PRESET_CUSTOM
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingBgOpacity(opacity: Float) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_BG_OPACITY] = opacity
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingScrimDim(dim: Float) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_SCRIM_DIM] = dim
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingWindowWidth(widthDp: Int) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_WINDOW_WIDTH] = widthDp
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingMaxHeight(maxHeightDp: Int) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_MAX_HEIGHT] = maxHeightDp
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingIconScale(scaleDp: Int) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_ICON_SCALE] = scaleDp
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingGridColumns(columns: Int) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_GRID_COLUMNS] = columns
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingHeaderTitle(title: String) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_HEADER_TITLE] = title
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingShowSubtitle(show: Boolean) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_SHOW_SUBTITLE] = show
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingSubtitleText(text: String) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_SUBTITLE_TEXT] = text
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingHeaderLayout(layout: String) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_HEADER_LAYOUT] = layout
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateFloatingCardPadding(paddingDp: Int) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.FLOATING_CARD_PADDING] = paddingDp
         }
+        syncFastConfig(updated)
+    }
+
+    suspend fun restoreAll(settings: UserSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.TIMEOUT_MINUTES] = settings.timeoutMinutes
+            prefs[PreferencesKeys.AUTO_DISABLE_RECENT_CLEAR] = settings.autoDisableOnRecentClear
+            prefs[PreferencesKeys.SHOW_PERSISTENT_NOTIFICATION] = settings.showPersistentNotification
+            prefs[PreferencesKeys.THEME_MODE] = settings.themeMode
+            prefs[PreferencesKeys.OPTIMIZATION_PROFILE] = settings.optimizationProfile
+            prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS] = settings.customAdbCommands.toSet()
+
+            prefs[PreferencesKeys.FLOATING_THEME_PRESET] = settings.floatingThemePreset
+            prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] = settings.floatingUseDynamicWallpaperColor
+            prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] = settings.floatingCustomBgColor
+            prefs[PreferencesKeys.FLOATING_BG_OPACITY] = settings.floatingBgOpacity
+            prefs[PreferencesKeys.FLOATING_SCRIM_DIM] = settings.floatingScrimDim
+            prefs[PreferencesKeys.FLOATING_WINDOW_WIDTH] = settings.floatingWindowWidthDp
+            prefs[PreferencesKeys.FLOATING_MAX_HEIGHT] = settings.floatingMaxHeightDp
+            prefs[PreferencesKeys.FLOATING_ICON_SCALE] = settings.floatingIconScaleDp
+            prefs[PreferencesKeys.FLOATING_GRID_COLUMNS] = settings.floatingGridColumns
+            prefs[PreferencesKeys.FLOATING_HEADER_TITLE] = settings.floatingHeaderTitle
+            prefs[PreferencesKeys.FLOATING_SHOW_SUBTITLE] = settings.floatingShowSubtitle
+            prefs[PreferencesKeys.FLOATING_SUBTITLE_TEXT] = settings.floatingSubtitleText
+            prefs[PreferencesKeys.FLOATING_HEADER_LAYOUT] = settings.floatingHeaderLayout
+            prefs[PreferencesKeys.FLOATING_CARD_PADDING] = settings.floatingCardPaddingDp
+        }
+
+        com.studio.shizutools.util.FloatingFastConfig.save(
+            context,
+            com.studio.shizutools.util.FloatingFastSnapshot(
+                presetId = settings.floatingThemePreset,
+                widthDp = settings.floatingWindowWidthDp,
+                maxHeightDp = settings.floatingMaxHeightDp,
+                iconTileDp = settings.floatingIconScaleDp,
+                columns = settings.floatingGridColumns,
+                opacity = settings.floatingBgOpacity,
+                scrimDim = settings.floatingScrimDim,
+                headerTitle = settings.floatingHeaderTitle,
+                showSubtitle = settings.floatingShowSubtitle,
+                subtitleText = settings.floatingSubtitleText,
+                headerLayout = settings.floatingHeaderLayout,
+                cardPaddingDp = settings.floatingCardPaddingDp,
+                useDynamicColor = settings.floatingUseDynamicWallpaperColor,
+                customBgColor = settings.floatingCustomBgColor
+            )
+        )
     }
 }

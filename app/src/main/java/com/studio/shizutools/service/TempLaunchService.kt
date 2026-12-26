@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.studio.shizutools.MainActivity
 import com.studio.shizutools.data.db.AppDatabase
 import com.studio.shizutools.data.db.FreezeHistoryEntity
@@ -21,6 +22,8 @@ import com.studio.shizutools.shizuku.ShizukuManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,18 +39,24 @@ data class ActiveTempSession(
     val totalSeconds: Int,
     val timeoutMinutes: Int,
     val notificationId: Int,
-    val expireAtElapsedMs: Long = 0L,
-    @Volatile var seenInRecents: Boolean = false,
-    @Volatile var missingStreak: Int = 0
+    val expireAtElapsedMs: Long = 0L
+)
+
+private data class RecentsState(
+    var seenInRecents: Boolean = false,
+    var missingStreak: Int = 0
 )
 
 class TempLaunchService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val activeSessions = ConcurrentHashMap<String, ActiveTempSession>()
+    private val recentsTrackers = ConcurrentHashMap<String, RecentsState>()
     private val sessionJobs = ConcurrentHashMap<String, Job>()
+    private var uiTickerJob: Job? = null
     private var recentsMonitorJob: Job? = null
     private var autoFreezeOnRecentClear: Boolean = true
+    private var showPersistentNotification: Boolean = true
 
     companion object {
         private const val TAG = "TempLaunchService"
@@ -68,8 +77,9 @@ class TempLaunchService : Service() {
         const val EXTRA_TIMEOUT_MINS = "extra_timeout_mins"
         const val EXTRA_EXTEND_MINS = "extra_extend_mins"
         const val EXTRA_AUTO_FREEZE_RECENT = "extra_auto_freeze_recent"
+        const val EXTRA_SHOW_NOTIFICATION = "extra_show_notification"
 
-        private val RECENT_PKG_REGEX = Regex("""(?:A=\d+:|\b)([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/""")
+        private val RECENT_PKG_REGEX = Regex("""(?:A=\d+:|Task\{[^}]*\s)([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/""")
 
         private val _activeSessionsFlow = MutableStateFlow<List<ActiveTempSession>>(emptyList())
         val activeSessionsFlow: StateFlow<List<ActiveTempSession>> = _activeSessionsFlow.asStateFlow()
@@ -81,12 +91,19 @@ class TempLaunchService : Service() {
         private val _remainingSeconds = MutableStateFlow(0)
         val remainingSeconds: StateFlow<Int> = _remainingSeconds.asStateFlow()
 
-        fun startService(context: Context, packageName: String, timeoutMinutes: Int, autoFreezeRecent: Boolean) {
+        fun startService(
+            context: Context,
+            packageName: String,
+            timeoutMinutes: Int,
+            autoFreezeRecent: Boolean,
+            showNotification: Boolean = true
+        ) {
             val intent = Intent(context, TempLaunchService::class.java).apply {
                 action = ACTION_START_TEMP_LAUNCH
                 putExtra(EXTRA_PKG_NAME, packageName)
                 putExtra(EXTRA_TIMEOUT_MINS, timeoutMinutes)
                 putExtra(EXTRA_AUTO_FREEZE_RECENT, autoFreezeRecent)
+                putExtra(EXTRA_SHOW_NOTIFICATION, showNotification)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -138,6 +155,7 @@ class TempLaunchService : Service() {
                 val pkg = intent.getStringExtra(EXTRA_PKG_NAME) ?: return START_NOT_STICKY
                 val timeoutMins = intent.getIntExtra(EXTRA_TIMEOUT_MINS, 5)
                 autoFreezeOnRecentClear = intent.getBooleanExtra(EXTRA_AUTO_FREEZE_RECENT, true)
+                showPersistentNotification = intent.getBooleanExtra(EXTRA_SHOW_NOTIFICATION, true)
                 startSessionForPackage(pkg, timeoutMins)
             }
 
@@ -195,7 +213,8 @@ class TempLaunchService : Service() {
         }
 
         val notifId = NOTIF_ID_BASE + (pkg.hashCode() and 0xFFFF)
-        val safeMinutes = timeoutMinutes.coerceIn(1, 180)
+        // Support timeout range up to 720 minutes (12 hours)
+        val safeMinutes = timeoutMinutes.coerceIn(1, 720)
         val totalSecs = safeMinutes * 60
         val expireAt = SystemClock.elapsedRealtime() + (safeMinutes * 60_000L)
 
@@ -206,12 +225,11 @@ class TempLaunchService : Service() {
             totalSeconds = totalSecs,
             timeoutMinutes = safeMinutes,
             notificationId = notifId,
-            expireAtElapsedMs = expireAt,
-            seenInRecents = false,
-            missingStreak = 0
+            expireAtElapsedMs = expireAt
         )
 
         activeSessions[pkg] = session
+        recentsTrackers[pkg] = RecentsState(seenInRecents = false, missingStreak = 0)
         publishStateFlows()
 
         // 1. Maintain Foreground status with Summary Notification
@@ -222,8 +240,10 @@ class TempLaunchService : Service() {
             startForeground(NOTIF_ID_SUMMARY, summaryNotification)
         }
 
-        // 2. Publish individual notification for this app
-        postIndividualNotification(session)
+        // 2. Publish individual chronometer notification (posted once, no 1s IPC loops!)
+        if (showPersistentNotification) {
+            postIndividualChronometerNotification(session)
+        }
 
         serviceScope.launch {
             // Unfreeze target app via Shizuku
@@ -241,29 +261,26 @@ class TempLaunchService : Service() {
                 startActivity(launchIntent)
             }
 
-            // Start dedicated countdown timer for this package
-            launchCountdownJob(pkg, totalSecs)
+            // Dedicated sleep/timeout countdown job for this package
+            launchCountdownJob(pkg, expireAt)
+
+            // Ensure in-app UI ticker is running
+            startUiTicker()
 
             // Start Seen-Gate Recents Poller
             startRecentsMonitor()
         }
     }
 
-    private fun launchCountdownJob(pkg: String, initialSeconds: Int) {
+    /**
+     * Precise sleep-based countdown timer that does not drift during Doze mode
+     * and avoids unnecessary 1-second busy loops for timeouts.
+     */
+    private fun launchCountdownJob(pkg: String, expireAtElapsedMs: Long) {
         sessionJobs[pkg]?.cancel()
         val job = serviceScope.launch {
-            var currentSecs = initialSeconds
-            while (currentSecs > 0) {
-                val existing = activeSessions[pkg] ?: break
-                val updated = existing.copy(remainingSeconds = currentSecs)
-                activeSessions[pkg] = updated
-                publishStateFlows()
-                postIndividualNotification(updated)
-                delay(1000L)
-                currentSecs--
-            }
-
-            // Auto-freeze when time expires
+            val remainMs = (expireAtElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            delay(remainMs)
             if (activeSessions.containsKey(pkg)) {
                 freezeSession(pkg, reason = "AUTO_TIMEOUT")
             }
@@ -272,10 +289,29 @@ class TempLaunchService : Service() {
     }
 
     /**
+     * Lightweight in-app UI ticker:
+     * Only updates StateFlow for open Compose screens. Does NOT make NotificationManager IPC calls.
+     */
+    private fun startUiTicker() {
+        if (uiTickerJob?.isActive == true) return
+        uiTickerJob = serviceScope.launch {
+            while (activeSessions.isNotEmpty()) {
+                delay(1000L)
+                val now = SystemClock.elapsedRealtime()
+                for ((pkg, s) in activeSessions) {
+                    val rem = ((s.expireAtElapsedMs - now) / 1000L).toInt().coerceAtLeast(0)
+                    activeSessions[pkg] = s.copy(remainingSeconds = rem)
+                }
+                publishStateFlows()
+            }
+        }
+    }
+
+    /**
      * Seen-Gate Recents Scanner:
      * Periodically inspects dumpsys activity recents while active sessions exist.
-     * Only flags an app as swiped if it was previously seen in recents and is absent for >= 2 consecutive polls.
-     * Navigating to the Home screen leaves the task in Recents, entirely preventing premature freezes.
+     * Uses decoupled RecentsState to prevent race conditions with countdown state.
+     * Only flags an app as swiped if it was previously seen in recents and absent for >= 2 consecutive polls.
      */
     private fun startRecentsMonitor() {
         if (recentsMonitorJob?.isActive == true) return
@@ -295,13 +331,14 @@ class TempLaunchService : Service() {
 
                     val toFreeze = mutableListOf<String>()
 
-                    for ((pkg, session) in activeSessions) {
+                    for ((pkg, _) in activeSessions) {
+                        val tracker = recentsTrackers.getOrPut(pkg) { RecentsState() }
                         if (pkg in visiblePackages) {
-                            session.seenInRecents = true
-                            session.missingStreak = 0
-                        } else if (session.seenInRecents) {
-                            session.missingStreak += 1
-                            if (session.missingStreak >= 2) {
+                            tracker.seenInRecents = true
+                            tracker.missingStreak = 0
+                        } else if (tracker.seenInRecents) {
+                            tracker.missingStreak += 1
+                            if (tracker.missingStreak >= 2) {
                                 toFreeze.add(pkg)
                             }
                         }
@@ -320,20 +357,32 @@ class TempLaunchService : Service() {
 
     private fun extendSession(pkg: String, extendMinutes: Int) {
         val existing = activeSessions[pkg] ?: return
-        val newSecs = existing.remainingSeconds + (extendMinutes * 60)
+        val extendMs = extendMinutes * 60_000L
+        val newExpireAt = existing.expireAtElapsedMs + extendMs
+        val newTotalSecs = existing.totalSeconds + (extendMinutes * 60)
+        val now = SystemClock.elapsedRealtime()
+        val newRemSecs = ((newExpireAt - now) / 1000L).toInt().coerceAtLeast(0)
+
         val updated = existing.copy(
-            remainingSeconds = newSecs,
-            totalSeconds = existing.totalSeconds + (extendMinutes * 60)
+            remainingSeconds = newRemSecs,
+            totalSeconds = newTotalSecs,
+            expireAtElapsedMs = newExpireAt
         )
         activeSessions[pkg] = updated
         publishStateFlows()
-        launchCountdownJob(pkg, newSecs)
+
+        // Re-post notification with new Chronometer baseline
+        if (showPersistentNotification) {
+            postIndividualChronometerNotification(updated)
+        }
+        launchCountdownJob(pkg, newExpireAt)
     }
 
     private fun keepSessionActive(pkg: String) {
         sessionJobs[pkg]?.cancel()
         sessionJobs.remove(pkg)
         val session = activeSessions.remove(pkg)
+        recentsTrackers.remove(pkg)
         publishStateFlows()
 
         if (session != null) {
@@ -348,6 +397,7 @@ class TempLaunchService : Service() {
         sessionJobs[pkg]?.cancel()
         sessionJobs.remove(pkg)
         val session = activeSessions.remove(pkg)
+        recentsTrackers.remove(pkg)
         publishStateFlows()
 
         if (session != null) {
@@ -387,6 +437,8 @@ class TempLaunchService : Service() {
         if (activeSessions.isEmpty()) {
             _activeTempPackage.value = null
             _remainingSeconds.value = 0
+            uiTickerJob?.cancel()
+            uiTickerJob = null
             recentsMonitorJob?.cancel()
             recentsMonitorJob = null
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -409,9 +461,8 @@ class TempLaunchService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // If the OpenApp service task itself is dismissed from recents, respect user setting
         if (autoFreezeOnRecentClear && activeSessions.isNotEmpty()) {
-            Log.d(TAG, "Open App task swiped. Auto-freezing ${activeSessions.size} active sessions.")
+            Log.d(TAG, "Open App task removed. Auto-freezing active sessions.")
             freezeAllSessions()
         }
     }
@@ -420,8 +471,11 @@ class TempLaunchService : Service() {
         super.onDestroy()
         sessionJobs.values.forEach { it.cancel() }
         sessionJobs.clear()
+        uiTickerJob?.cancel()
+        uiTickerJob = null
         recentsMonitorJob?.cancel()
         recentsMonitorJob = null
+        serviceScope.cancel()
     }
 
     private fun createNotificationChannel() {
@@ -456,19 +510,11 @@ class TempLaunchService : Service() {
             this, 99, freezeAllIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val summaryDismissIntent = Intent(this, TempLaunchService::class.java).apply {
-            action = ACTION_NOTIFICATION_DISMISSED_ALL
-        }
-        val pendingSummaryDismiss = PendingIntent.getService(
-            this, 98, summaryDismissIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Temporary Auto-Freeze Mode")
             .setContentText(countText)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setOngoing(false)
-            .setDeleteIntent(pendingSummaryDismiss)
+            .setOngoing(true)
             .setGroup(GROUP_KEY_TEMP_LAUNCH)
             .setGroupSummary(true)
             .setContentIntent(pendingMainIntent)
@@ -477,10 +523,13 @@ class TempLaunchService : Service() {
             .build()
     }
 
-    private fun postIndividualNotification(session: ActiveTempSession) {
-        val minutes = session.remainingSeconds / 60
-        val secs = session.remainingSeconds % 60
-        val timeString = String.format("%02d:%02d", minutes, secs)
+    /**
+     * Posts native Android Chronometer notification once per session.
+     * System UI handles countdown ticking with ZERO IPC overhead!
+     * Ongoing prevents accidental dismissals.
+     */
+    private fun postIndividualChronometerNotification(session: ActiveTempSession) {
+        val remainMs = (session.expireAtElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
         val mainIntent = Intent(this, MainActivity::class.java)
         val pendingMainIntent = PendingIntent.getActivity(
@@ -512,30 +561,32 @@ class TempLaunchService : Service() {
             this, session.notificationId + 3, keepIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val dismissIntent = Intent(this, TempLaunchService::class.java).apply {
-            action = ACTION_NOTIFICATION_DISMISSED
-            putExtra(EXTRA_PKG_NAME, session.packageName)
-        }
-        val pendingDismissIntent = PendingIntent.getService(
-            this, session.notificationId + 4, dismissIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(session.appName)
-            .setContentText("Auto-freezing in $timeString")
+            .setContentText("Auto-freeze countdown active")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setOngoing(false)
-            .setDeleteIntent(pendingDismissIntent)
+            .setOngoing(true) // Ongoing prevents accidental swipe-to-freeze
+            .setWhen(System.currentTimeMillis() + remainMs)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
             .setGroup(GROUP_KEY_TEMP_LAUNCH)
             .setContentIntent(pendingMainIntent)
             .addAction(android.R.drawable.ic_input_add, "+5m", pendingExtendIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Freeze", pendingFreezeIntent)
             .addAction(android.R.drawable.ic_menu_save, "Keep Active", pendingKeepIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+
+        // Android 16 Live Updates opt-in
+        if (Build.VERSION.SDK_INT >= 36) {
+            val nmCompat = NotificationManagerCompat.from(this)
+            if (nmCompat.canPostPromotedNotifications()) {
+                builder.setRequestPromotedOngoing(true)
+            }
+        }
 
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.notify(session.notificationId, notification)
+        notificationManager.notify(session.notificationId, builder.build())
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

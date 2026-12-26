@@ -100,7 +100,7 @@ fun MainContainer(
                 HorizontalPager(
                     state = pagerState,
                     userScrollEnabled = true,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = 0,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     when (page) {

@@ -1,12 +1,15 @@
 package com.studio.shizutools.data.backup
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.studio.shizutools.data.db.AppDatabase
 import com.studio.shizutools.data.db.FreezeHistoryEntity
 import com.studio.shizutools.data.db.PinnedAppEntity
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.preferences.UserSettings
+import com.studio.shizutools.data.repository.AppInfo
+import com.studio.shizutools.util.PinnedSnapshotCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -238,7 +241,7 @@ object BackupManager {
     }
 
     /**
-     * Restores settings, pinned apps, and history from raw JSON content.
+     * Restores settings, pinned apps, and history atomically from raw JSON content.
      */
     suspend fun restoreFromJson(context: Context, jsonString: String): Result<String> = withContext(Dispatchers.IO) {
         try {
@@ -246,68 +249,41 @@ object BackupManager {
             val db = AppDatabase.getInstance(context.applicationContext)
             val prefRepo = UserPreferencesRepository(context.applicationContext)
 
-            // 1. Restore settings
-            json.optJSONObject("settings")?.let { settingsJson ->
-                if (settingsJson.has("timeoutMinutes")) {
-                    prefRepo.updateTimeoutMinutes(settingsJson.getInt("timeoutMinutes"))
+            // 1. Atomic restore of all preferences and custom commands
+            val settingsJson = json.optJSONObject("settings")
+            val currentSettings = prefRepo.userSettingsFlow.first()
+            val restoredSettings = if (settingsJson != null) {
+                val adbList = mutableListOf<String>()
+                settingsJson.optJSONArray("customAdbCommands")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        adbList.add(arr.getString(i))
+                    }
                 }
-                if (settingsJson.has("autoDisableOnRecentClear")) {
-                    prefRepo.updateAutoDisableOnRecentClear(settingsJson.getBoolean("autoDisableOnRecentClear"))
-                }
-                if (settingsJson.has("showPersistentNotification")) {
-                    prefRepo.updateShowPersistentNotification(settingsJson.getBoolean("showPersistentNotification"))
-                }
-                if (settingsJson.has("themeMode")) {
-                    prefRepo.updateThemeMode(settingsJson.getString("themeMode"))
-                }
-                if (settingsJson.has("optimizationProfile")) {
-                    prefRepo.updateOptimizationProfile(settingsJson.getString("optimizationProfile"))
-                }
+                currentSettings.copy(
+                    timeoutMinutes = settingsJson.optInt("timeoutMinutes", currentSettings.timeoutMinutes),
+                    autoDisableOnRecentClear = settingsJson.optBoolean("autoDisableOnRecentClear", currentSettings.autoDisableOnRecentClear),
+                    showPersistentNotification = settingsJson.optBoolean("showPersistentNotification", currentSettings.showPersistentNotification),
+                    themeMode = settingsJson.optString("themeMode", currentSettings.themeMode),
+                    optimizationProfile = settingsJson.optString("optimizationProfile", currentSettings.optimizationProfile),
+                    customAdbCommands = if (settingsJson.has("customAdbCommands")) adbList else currentSettings.customAdbCommands,
+                    floatingThemePreset = settingsJson.optString("floatingThemePreset", currentSettings.floatingThemePreset),
+                    floatingUseDynamicWallpaperColor = settingsJson.optBoolean("floatingUseDynamicWallpaperColor", currentSettings.floatingUseDynamicWallpaperColor),
+                    floatingCustomBgColor = settingsJson.optLong("floatingCustomBgColor", currentSettings.floatingCustomBgColor),
+                    floatingBgOpacity = settingsJson.optDouble("floatingBgOpacity", currentSettings.floatingBgOpacity.toDouble()).toFloat(),
+                    floatingScrimDim = settingsJson.optDouble("floatingScrimDim", currentSettings.floatingScrimDim.toDouble()).toFloat(),
+                    floatingWindowWidthDp = settingsJson.optInt("floatingWindowWidthDp", currentSettings.floatingWindowWidthDp),
+                    floatingMaxHeightDp = settingsJson.optInt("floatingMaxHeightDp", currentSettings.floatingMaxHeightDp),
+                    floatingIconScaleDp = settingsJson.optInt("floatingIconScaleDp", currentSettings.floatingIconScaleDp),
+                    floatingGridColumns = settingsJson.optInt("floatingGridColumns", currentSettings.floatingGridColumns),
+                    floatingHeaderTitle = settingsJson.optString("floatingHeaderTitle", currentSettings.floatingHeaderTitle),
+                    floatingShowSubtitle = settingsJson.optBoolean("floatingShowSubtitle", currentSettings.floatingShowSubtitle),
+                    floatingSubtitleText = settingsJson.optString("floatingSubtitleText", currentSettings.floatingSubtitleText),
+                    floatingHeaderLayout = settingsJson.optString("floatingHeaderLayout", currentSettings.floatingHeaderLayout),
+                    floatingCardPaddingDp = settingsJson.optInt("floatingCardPaddingDp", currentSettings.floatingCardPaddingDp)
+                )
+            } else currentSettings
 
-                // Floating window restoration
-                if (settingsJson.has("floatingThemePreset")) {
-                    prefRepo.updateFloatingThemePreset(settingsJson.getString("floatingThemePreset"))
-                }
-                if (settingsJson.has("floatingUseDynamicWallpaperColor")) {
-                    prefRepo.updateFloatingUseDynamicWallpaperColor(settingsJson.getBoolean("floatingUseDynamicWallpaperColor"))
-                }
-                if (settingsJson.has("floatingCustomBgColor")) {
-                    prefRepo.updateFloatingCustomBgColor(settingsJson.getLong("floatingCustomBgColor"))
-                }
-                if (settingsJson.has("floatingBgOpacity")) {
-                    prefRepo.updateFloatingBgOpacity(settingsJson.getDouble("floatingBgOpacity").toFloat())
-                }
-                if (settingsJson.has("floatingScrimDim")) {
-                    prefRepo.updateFloatingScrimDim(settingsJson.getDouble("floatingScrimDim").toFloat())
-                }
-                if (settingsJson.has("floatingWindowWidthDp")) {
-                    prefRepo.updateFloatingWindowWidth(settingsJson.getInt("floatingWindowWidthDp"))
-                }
-                if (settingsJson.has("floatingMaxHeightDp")) {
-                    prefRepo.updateFloatingMaxHeight(settingsJson.getInt("floatingMaxHeightDp"))
-                }
-                if (settingsJson.has("floatingIconScaleDp")) {
-                    prefRepo.updateFloatingIconScale(settingsJson.getInt("floatingIconScaleDp"))
-                }
-                if (settingsJson.has("floatingGridColumns")) {
-                    prefRepo.updateFloatingGridColumns(settingsJson.getInt("floatingGridColumns"))
-                }
-                if (settingsJson.has("floatingHeaderTitle")) {
-                    prefRepo.updateFloatingHeaderTitle(settingsJson.getString("floatingHeaderTitle"))
-                }
-                if (settingsJson.has("floatingShowSubtitle")) {
-                    prefRepo.updateFloatingShowSubtitle(settingsJson.getBoolean("floatingShowSubtitle"))
-                }
-                if (settingsJson.has("floatingSubtitleText")) {
-                    prefRepo.updateFloatingSubtitleText(settingsJson.getString("floatingSubtitleText"))
-                }
-                if (settingsJson.has("floatingHeaderLayout")) {
-                    prefRepo.updateFloatingHeaderLayout(settingsJson.getString("floatingHeaderLayout"))
-                }
-                if (settingsJson.has("floatingCardPaddingDp")) {
-                    prefRepo.updateFloatingCardPadding(settingsJson.getInt("floatingCardPaddingDp"))
-                }
-            }
+            prefRepo.restoreAll(restoredSettings)
 
             // 2. Restore pinned apps
             var restoredPinned = 0
@@ -319,7 +295,6 @@ object BackupManager {
                     val pinnedAt = item.optLong("pinnedAt", System.currentTimeMillis())
                     val order = item.optInt("displayOrder", i)
                     pinnedEntities.add(PinnedAppEntity(packageName = pkg, pinnedAt = pinnedAt, displayOrder = order))
-                    // Mark as pinned in main app table as well
                     db.appDao().updatePinState(pkg, true)
                 }
                 if (pinnedEntities.isNotEmpty()) {
@@ -328,20 +303,28 @@ object BackupManager {
                 }
             }
 
-            // 3. Restore freeze history
+            // 3. Restore freeze history (deduplicated against existing records)
             var restoredHistory = 0
             json.optJSONArray("freezeHistory")?.let { historyArray ->
+                val existingKeys = db.freezeHistoryDao().getRecentHistory().first()
+                    .map { Triple(it.packageName, it.timestamp, it.action) }
+                    .toSet()
                 val historyEntities = mutableListOf<FreezeHistoryEntity>()
                 for (i in 0 until historyArray.length()) {
                     val item = historyArray.getJSONObject(i)
-                    historyEntities.add(
-                        FreezeHistoryEntity(
-                            packageName = item.getString("packageName"),
-                            appName = item.getString("appName"),
-                            timestamp = item.optLong("timestamp", System.currentTimeMillis()),
-                            action = item.optString("action", "FREEZE")
+                    val pkg = item.getString("packageName")
+                    val ts = item.optLong("timestamp", System.currentTimeMillis())
+                    val act = item.optString("action", "FREEZE")
+                    if (Triple(pkg, ts, act) !in existingKeys) {
+                        historyEntities.add(
+                            FreezeHistoryEntity(
+                                packageName = pkg,
+                                appName = item.getString("appName"),
+                                timestamp = ts,
+                                action = act
+                            )
                         )
-                    )
+                    }
                 }
                 if (historyEntities.isNotEmpty()) {
                     db.freezeHistoryDao().insertAllHistory(historyEntities)
@@ -349,9 +332,61 @@ object BackupManager {
                 }
             }
 
-            Result.success("Restored successfully: $restoredPinned pinned apps, $restoredHistory logs, floating window theme & preferences.")
+            // 4. Update in-memory PinnedSnapshotCache
+            val pm = context.packageManager
+            val allApps = db.appDao().getAllAppsSync().associateBy { it.packageName }
+            val refreshedPinned = db.pinnedAppDao().getAllPinnedAppsSync().map { pinned ->
+                val pkg = pinned.packageName
+                val entity = allApps[pkg]
+                val appName = entity?.appName ?: try {
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                } catch (e: Exception) {
+                    pkg
+                }
+                AppInfo(
+                    packageName = pkg,
+                    appName = appName,
+                    icon = null,
+                    isFrozen = entity?.isFrozen ?: false,
+                    isPinned = true,
+                    isSystemApp = entity?.isSystemApp ?: false,
+                    versionName = entity?.versionName ?: "1.0"
+                )
+            }
+            PinnedSnapshotCache.update(refreshedPinned)
+
+            Result.success("Restored successfully: $restoredPinned pinned apps, $restoredHistory logs, custom commands & preferences.")
         } catch (e: Exception) {
             Log.e(TAG, "Error restoring from JSON", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Exports backup JSON to a user-selected SAF Document Uri.
+     */
+    suspend fun exportToUri(context: Context, uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val json = getBackupJsonString(context) ?: throw IllegalStateException("No backup found to export")
+            context.contentResolver.openOutputStream(uri)?.use { os ->
+                os.write(json.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("Could not open destination file")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Imports backup JSON from a user-selected SAF Document Uri.
+     */
+    suspend fun importFromUri(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val json = context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                inputStream.bufferedReader().use { it.readText() }
+            } ?: throw IllegalStateException("Could not read from file")
+            restoreFromJson(context, json)
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

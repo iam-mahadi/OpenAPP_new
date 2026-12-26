@@ -62,7 +62,8 @@ class HomeViewModel(
 
     private val _allApps = MutableStateFlow<List<AppInfo>>(emptyList())
 
-    private val _customPinnedAppsOrder = MutableStateFlow<List<AppInfo>?>(null)
+    // Tracks transient drag order without permanently masking live DB updates
+    private val _pendingOrderPkgs = MutableStateFlow<List<String>?>(null)
 
     val uiState: StateFlow<HomeUiState> = combine(
         _deviceInfo,
@@ -75,7 +76,7 @@ class HomeViewModel(
         TempLaunchService.remainingSeconds,
         TempLaunchService.activeSessionsFlow,
         preferencesRepository.userSettingsFlow,
-        _customPinnedAppsOrder
+        _pendingOrderPkgs
     ) { args: Array<Any?> ->
         val devInfo = args[0] as? DeviceInfo
         val shizukuRunning = (args[1] as? Boolean) ?: false
@@ -91,9 +92,13 @@ class HomeViewModel(
         val sessionsList = (args[8] as? List<com.studio.shizutools.service.ActiveTempSession>) ?: emptyList()
         val settings = (args[9] as? UserSettings) ?: UserSettings()
         @Suppress("UNCHECKED_CAST")
-        val customOrderList = args[10] as? List<AppInfo>
+        val pendingOrder = args[10] as? List<String>
 
-        val pinnedAppsList = customOrderList ?: dbPinnedList
+        // Preserve live DB state updates; only order by pending drag list when active
+        val pinnedAppsList = pendingOrder?.let { order ->
+            val map = dbPinnedList.associateBy { it.packageName }
+            order.mapNotNull { map[it] } + dbPinnedList.filter { it.packageName !in order }
+        } ?: dbPinnedList
 
         val frozenAppsCount = appsList.count { it.isFrozen }
         val ramSaved = frozenAppsCount * 145 // ~145MB saved per frozen app estimate
@@ -159,7 +164,8 @@ class HomeViewModel(
                 context = context,
                 packageName = appInfo.packageName,
                 timeoutMinutes = settings.timeoutMinutes,
-                autoFreezeRecent = settings.autoDisableOnRecentClear
+                autoFreezeRecent = settings.autoDisableOnRecentClear,
+                showNotification = settings.showPersistentNotification
             )
             repository.recordTempLaunch(appInfo.packageName, appInfo.appName)
         }
@@ -167,6 +173,10 @@ class HomeViewModel(
 
     fun freezeNow(packageName: String? = null) {
         TempLaunchService.freezeNow(context, packageName)
+    }
+
+    fun freezeAllActive() {
+        TempLaunchService.freezeNow(context, null)
     }
 
     fun extendTempTime(minutes: Int = 5, packageName: String? = null) {
@@ -199,14 +209,18 @@ class HomeViewModel(
     }
 
     fun movePinnedApp(fromIndex: Int, toIndex: Int) {
-        val currentList = uiState.value.pinnedApps.toMutableList()
-        if (fromIndex in currentList.indices && toIndex in currentList.indices && fromIndex != toIndex) {
-            val item = currentList.removeAt(fromIndex)
-            currentList.add(toIndex, item)
-            _customPinnedAppsOrder.value = currentList
-            viewModelScope.launch(Dispatchers.IO) {
-                repository.updatePinnedAppsOrder(currentList.map { it.packageName })
-            }
+        val current = uiState.value.pinnedApps.map { it.packageName }.toMutableList()
+        if (fromIndex in current.indices && toIndex in current.indices && fromIndex != toIndex) {
+            current.add(toIndex, current.removeAt(fromIndex))
+            _pendingOrderPkgs.value = current
+        }
+    }
+
+    fun onDragFinished() {
+        val finalOrder = _pendingOrderPkgs.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updatePinnedAppsOrder(finalOrder)
+            _pendingOrderPkgs.value = null
         }
     }
 

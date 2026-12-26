@@ -90,6 +90,7 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentPinnedApps by androidx.compose.runtime.rememberUpdatedState(uiState.pinnedApps)
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val listState = rememberLazyListState()
@@ -160,7 +161,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
-            contentPadding = PaddingValues(bottom = 90.dp)
+            contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             // 1. Active Temporary Launch Sessions Banner
             if (uiState.activeSessions.isNotEmpty()) {
@@ -213,10 +214,40 @@ fun HomeScreen(
                         )
                     }
 
+                    val activeSessionsCount = uiState.activeSessions.size
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (activeSessionsCount > 0) {
+                            Surface(
+                                onClick = { viewModel.freezeAllActive() },
+                                shape = RoundedCornerShape(10.dp),
+                                color = StatusRed.copy(alpha = 0.15f),
+                                border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.4f)),
+                                modifier = Modifier.testTag("btn_quick_freeze_all")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = "Freeze All",
+                                        tint = StatusRed,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "Freeze Active ($activeSessionsCount)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StatusRed
+                                    )
+                                }
+                            }
+                        }
+
                         Surface(
                             onClick = {
                                 val created = viewModel.createPinnedFolderShortcut()
@@ -250,11 +281,20 @@ fun HomeScreen(
                             }
                         }
 
-                        Text(
-                            text = "${uiState.pinnedApps.size} pinned",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        val activeCount = uiState.pinnedApps.count { !it.isFrozen }
+                        val frozenCount = uiState.pinnedApps.count { it.isFrozen }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                text = "${uiState.pinnedApps.size} pinned • ${activeCount}a • ${frozenCount}f",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -290,7 +330,7 @@ fun HomeScreen(
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     dragOffsetY += dragAmount.y
-                                    val currentList = uiState.pinnedApps
+                                    val currentList = currentPinnedApps
                                     val currentIndex = currentList.indexOfFirst { it.packageName == draggingPackage }
                                     if (currentIndex != -1) {
                                         if (dragOffsetY > itemThresholdPx && currentIndex < currentList.size - 1) {
@@ -317,10 +357,12 @@ fun HomeScreen(
                                 onDragEnd = {
                                     draggingPackage = null
                                     dragOffsetY = 0f
+                                    viewModel.onDragFinished()
                                 },
                                 onDragCancel = {
                                     draggingPackage = null
                                     dragOffsetY = 0f
+                                    viewModel.onDragFinished()
                                 }
                             )
                         }
@@ -460,17 +502,9 @@ fun ActiveTempSessionsCard(
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace,
                                         color = StatusGreen,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = session.packageName,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
 
@@ -556,16 +590,29 @@ fun ActiveTempLaunchCard(
 
                 Spacer(modifier = Modifier.width(10.dp))
 
+                val context = LocalContext.current
+                val displayAppName = remember(packageName) {
+                    try {
+                        val ai = context.packageManager.getApplicationInfo(packageName, 0)
+                        context.packageManager.getApplicationLabel(ai).toString()
+                    } catch (_: Exception) {
+                        packageName
+                    }
+                }
                 Column {
                     Text(
-                        text = "Active Temp Mode",
+                        text = displayAppName,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        color = StatusGreen
+                        color = StatusGreen,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$packageName • $timeStr",
+                        text = timeStr,
                         fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }

@@ -5,8 +5,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.view.Gravity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.service.PinnedFolderOverlayService
@@ -14,7 +16,6 @@ import com.studio.shizutools.service.TempLaunchService
 import com.studio.shizutools.shizuku.ShizukuManager
 import com.studio.shizutools.ui.components.LightFloatingFolderView
 import com.studio.shizutools.ui.theme.ShizuToolsTheme
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -24,8 +25,8 @@ import kotlinx.coroutines.withContext
  * PinnedFolderActivity acts as the entry point for the "Pinned Folder" home screen shortcut.
  * If SYSTEM_ALERT_WINDOW (display over other apps) permission is granted, it instantly triggers
  * PinnedFolderOverlayService and finishes with 0ms transition delay.
- * If permission is not yet granted, it renders the Light Theme frosted-glass floating folder
- * directly and presents a one-tap banner to grant overlay permission.
+ * If permission is not yet granted, it renders the frosted-glass floating folder
+ * locked immediately to the exact user-configured dimensions from FloatingFastConfig.
  */
 class PinnedFolderActivity : ComponentActivity() {
 
@@ -52,12 +53,18 @@ class PinnedFolderActivity : ComponentActivity() {
             return
         }
 
-        // 2. Fallback: Render Light Theme Floating Folder directly in Activity
+        // 2. Fallback: Lock window to exact target dimensions BEFORE setContent (frame-0 zero jump)
         try {
             window.setBackgroundDrawableResource(android.R.color.transparent)
-            val (targetWidth, targetHeight) = FloatingWindowFastPrefs.getTargetDimensions(this)
+            val snap = FloatingFastConfig.get(this)
+            val dm = resources.displayMetrics
+            val horizontalPaddingPx = (40 * dm.density).toInt()
+            val targetWidth = ((snap.widthDp * dm.density).toInt() + horizontalPaddingPx)
+                .coerceAtMost(dm.widthPixels)
+            val targetHeight = (snap.maxHeightDp * dm.density).toInt()
+                .coerceAtMost((dm.heightPixels * 0.90f).toInt())
             window.setLayout(targetWidth, targetHeight)
-            window.setGravity(android.view.Gravity.CENTER)
+            window.setGravity(Gravity.CENTER)
         } catch (e: Exception) {
             Log.e("PinnedFolderActivity", "Error setting window layout", e)
         }
@@ -74,7 +81,7 @@ class PinnedFolderActivity : ComponentActivity() {
     }
 
     private fun launchAppFromFolder(appInfo: AppInfo) {
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val repo = UserPreferencesRepository(applicationContext)
                 val settings = repo.userSettingsFlow.first()
@@ -100,7 +107,8 @@ class PinnedFolderActivity : ComponentActivity() {
                         context = applicationContext,
                         packageName = appInfo.packageName,
                         timeoutMinutes = settings.timeoutMinutes,
-                        autoFreezeRecent = settings.autoDisableOnRecentClear
+                        autoFreezeRecent = settings.autoDisableOnRecentClear,
+                        showNotification = settings.showPersistentNotification
                     )
                 } catch (e: Exception) {
                     Log.e("PinnedFolderActivity", "Failed to start TempLaunchService", e)

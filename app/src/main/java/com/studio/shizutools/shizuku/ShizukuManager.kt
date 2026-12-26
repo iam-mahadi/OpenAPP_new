@@ -4,13 +4,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 /**
  * Robust Shizuku / Shevery manager.
@@ -153,31 +153,28 @@ object ShizukuManager {
             )
             newProcessMethod.isAccessible = true
             val process = newProcessMethod.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val errorReader = BufferedReader(InputStreamReader(process.errorStream))
 
-            val output = StringBuilder()
-            val errorOutput = StringBuilder()
-
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                output.append(line).append("\n")
+            // Read stdout and stderr concurrently to prevent pipe buffer deadlock
+            val (output, errorOutput, exitCode) = coroutineScope {
+                val outDeferred = async(Dispatchers.IO) {
+                    process.inputStream.bufferedReader().use { it.readText() }
+                }
+                val errDeferred = async(Dispatchers.IO) {
+                    process.errorStream.bufferedReader().use { it.readText() }
+                }
+                val outText = outDeferred.await()
+                val errText = errDeferred.await()
+                val code = process.waitFor()
+                Triple(outText, errText, code)
             }
-            while (errorReader.readLine().also { line = it } != null) {
-                errorOutput.append(line).append("\n")
-            }
-
-            val exitCode = process.waitFor()
-            reader.close()
-            errorReader.close()
 
             if (exitCode == 0) {
-                AdbResult(success = true, output = output.toString().trim(), error = "")
+                AdbResult(success = true, output = output.trim(), error = "")
             } else {
                 AdbResult(
                     success = false,
-                    output = output.toString().trim(),
-                    error = errorOutput.toString().trim().ifEmpty { "Exit code $exitCode" }
+                    output = output.trim(),
+                    error = errorOutput.trim().ifEmpty { "Exit code $exitCode" }
                 )
             }
         } catch (e: Exception) {

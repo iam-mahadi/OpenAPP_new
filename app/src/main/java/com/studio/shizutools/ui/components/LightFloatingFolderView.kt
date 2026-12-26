@@ -22,15 +22,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderSpecial
@@ -73,14 +72,15 @@ import com.studio.shizutools.data.repository.AppManagerRepository
 import com.studio.shizutools.ui.theme.StatusGreen
 import com.studio.shizutools.ui.theme.StatusRed
 import com.studio.shizutools.util.AppIconCache
+import com.studio.shizutools.util.FloatingFastConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
  * Modern Frosted Glass Floating Folder UI
- * Supports dynamic themes (6 presets + custom studio), customizable opacity,
- * width, icon scaling, and content-wrapping layout.
+ * Frame-0 instant size & theme locked via FloatingFastConfig.
+ * Uses LazyVerticalGrid and cached icons for zero-jump, zero-latency rendering.
  */
 @Composable
 fun LightFloatingFolderView(
@@ -96,38 +96,55 @@ fun LightFloatingFolderView(
         if (memorySnapshot.isNotEmpty()) {
             memorySnapshot
         } else {
-            AppManagerRepository.globalCachedAppList?.filter { it.isPinned } ?: emptyList<AppInfo>()
+            AppManagerRepository.globalCachedAppList?.filter { it.isPinned } ?: emptyList()
         }
     }
     var pinnedApps by remember { mutableStateOf<List<AppInfo>>(cachedInitialApps) }
     var isLoading by remember { mutableStateOf<Boolean>(cachedInitialApps.isEmpty()) }
     var launchingPkg by remember { mutableStateOf<String?>(null) }
 
-    // If no explicit theme passed, reactively collect user's active theme from DataStore
+    // Instant frame-0 initial snapshot config from SharedPreferences/RAM to avoid jumping
+    val fastSnap = remember { FloatingFastConfig.get(context) }
+    val initialThemeConfig = remember(fastSnap) {
+        FloatingThemeConfig.createConfig(
+            presetId = fastSnap.presetId,
+            context = context,
+            useDynamicWallpaperColor = fastSnap.useDynamicColor,
+            customBgColor = fastSnap.customBgColor,
+            customOpacity = fastSnap.opacity,
+            customScrimDim = fastSnap.scrimDim,
+            customWidthDp = fastSnap.widthDp,
+            customMaxHeightDp = fastSnap.maxHeightDp,
+            customIconTileDp = fastSnap.iconTileDp,
+            customColumns = fastSnap.columns,
+            headerTitle = fastSnap.headerTitle,
+            showSubtitle = fastSnap.showSubtitle,
+            subtitleText = fastSnap.subtitleText,
+            headerLayout = fastSnap.headerLayout,
+            cardPaddingDp = fastSnap.cardPaddingDp
+        )
+    }
+
+    // Reactive DataStore configuration collection
     val preferencesRepo = remember(context) { UserPreferencesRepository(context.applicationContext) }
     val storedThemeConfig by preferencesRepo.floatingThemeConfigFlow.collectAsStateWithLifecycle(
-        initialValue = FloatingThemeConfig.createConfig(FloatingThemeConfig.PRESET_FROSTED_GLASS)
+        initialValue = initialThemeConfig
     )
     val activeConfig = themeConfig ?: storedThemeConfig
 
-    // Load Pinned Apps safely from Room DB Singleton (Ordered by displayOrder ASC)
+    // Load Pinned Apps safely: only query pinned apps without reading all 200+ apps
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             try {
                 val db = AppDatabase.getInstance(context.applicationContext)
                 val pinnedEntities = db.pinnedAppDao().getAllPinnedApps().first()
-                val allAppsMap = try {
-                    db.appDao().getAllApps().first().associateBy { it.packageName }
-                } catch (e: Exception) {
-                    emptyMap()
-                }
                 val pm = context.packageManager
 
                 val list = pinnedEntities.map { pinned ->
                     val pkg = pinned.packageName
-                    val entity = allAppsMap[pkg]
+                    val appEntity = db.appDao().getAppByPackageName(pkg)
 
-                    val appName = entity?.appName ?: run {
+                    val appName = appEntity?.appName ?: run {
                         try {
                             val ai = pm.getApplicationInfo(pkg, 0)
                             pm.getApplicationLabel(ai).toString()
@@ -155,10 +172,10 @@ fun LightFloatingFolderView(
                         packageName = pkg,
                         appName = appName,
                         icon = iconDrawable,
-                        isFrozen = entity?.isFrozen ?: false,
+                        isFrozen = appEntity?.isFrozen ?: false,
                         isPinned = true,
-                        isSystemApp = entity?.isSystemApp ?: false,
-                        versionName = entity?.versionName ?: "1.0"
+                        isSystemApp = appEntity?.isSystemApp ?: false,
+                        versionName = appEntity?.versionName ?: "1.0"
                     )
                 }
 
@@ -170,14 +187,13 @@ fun LightFloatingFolderView(
             } catch (e: Exception) {
                 Log.e("LightFloatingFolder", "Error loading pinned apps", e)
                 withContext(Dispatchers.Main) {
-                    pinnedApps = emptyList()
                     isLoading = false
                 }
             }
         }
     }
 
-    // Studio backdrop scrim: Gentle user-defined dimming
+    // Studio backdrop scrim
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -185,7 +201,7 @@ fun LightFloatingFolderView(
             .clickable { onDismiss() },
         contentAlignment = Alignment.Center
     ) {
-        // Modern Translucent Frosted Glass Card
+        // Modern Translucent Frosted Glass Card locked at exact dimensions
         Card(
             modifier = Modifier
                 .padding(horizontal = 20.dp)
@@ -194,7 +210,7 @@ fun LightFloatingFolderView(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {} // Consume clicks inside card
+                    onClick = {}
                 ),
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(
@@ -212,7 +228,7 @@ fun LightFloatingFolderView(
                 Column(
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Header: Render based on headerLayout (STANDARD, COMPACT, MINIMAL)
+                    // Header: STANDARD, COMPACT, or MINIMAL
                     if (activeConfig.headerLayout == "MINIMAL") {
                         Row(
                             modifier = Modifier
@@ -303,7 +319,7 @@ fun LightFloatingFolderView(
                             }
                         }
                     } else {
-                        // STANDARD Header: Icon + Title + Subtitle + Count Chip & Action Buttons
+                        // STANDARD Header
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -311,7 +327,6 @@ fun LightFloatingFolderView(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Left: Icon + Title + Subtitle + Count Pill
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -374,19 +389,17 @@ fun LightFloatingFolderView(
                                 }
                             }
 
-                            // Right: Quick Actions (Expand to Full App + Close)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                // Expand button
                                 Surface(
                                     shape = CircleShape,
                                     color = activeConfig.actionButtonBg,
                                     border = activeConfig.actionButtonBorder,
                                     onClick = {
                                         val intent = Intent(context, MainActivity::class.java).apply {
-                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                                         }
                                         context.startActivity(intent)
                                         onDismiss()
@@ -403,7 +416,6 @@ fun LightFloatingFolderView(
                                     }
                                 }
 
-                                // Close button
                                 Surface(
                                     shape = CircleShape,
                                     color = activeConfig.actionButtonBg,
@@ -424,7 +436,7 @@ fun LightFloatingFolderView(
                         }
                     }
 
-                    // Frosted Glass Divider Line
+                    // Divider
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -433,7 +445,7 @@ fun LightFloatingFolderView(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Permission Banner (Shown only when in fallback Activity without overlay permission)
+                    // Permission Banner
                     if (showPermissionBanner) {
                         Surface(
                             modifier = Modifier
@@ -498,9 +510,9 @@ fun LightFloatingFolderView(
                     ) {
                         if (isLoading && pinnedApps.isEmpty()) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(36.dp),
                                 color = activeConfig.accentColor,
-                                strokeWidth = 2.5.dp
+                                strokeWidth = 3.dp
                             )
                         } else if (pinnedApps.isEmpty()) {
                             Column(
@@ -526,39 +538,27 @@ fun LightFloatingFolderView(
                                 )
                             }
                         } else {
-                            val columns = activeConfig.gridColumns
-                            val scrollState = rememberScrollState()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(scrollState),
+                            // Fluid, high-performance LazyVerticalGrid
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(activeConfig.gridColumns),
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                val rows = pinnedApps.chunked(columns)
-                                rows.forEach { rowApps ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        rowApps.forEach { appInfo ->
-                                            Box(
-                                                modifier = Modifier.weight(1f),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                LightFolderAppGridItem(
-                                                    appInfo = appInfo,
-                                                    themeConfig = activeConfig,
-                                                    isLaunching = launchingPkg == appInfo.packageName,
-                                                    onClick = {
-                                                        launchingPkg = appInfo.packageName
-                                                        onAppClick(appInfo)
-                                                    }
-                                                )
+                                items(
+                                    items = pinnedApps,
+                                    key = { it.packageName }
+                                ) { appInfo ->
+                                    Box(contentAlignment = Alignment.Center) {
+                                        LightFolderAppGridItem(
+                                            appInfo = appInfo,
+                                            themeConfig = activeConfig,
+                                            isLaunching = launchingPkg == appInfo.packageName,
+                                            onClick = {
+                                                launchingPkg = appInfo.packageName
+                                                onAppClick(appInfo)
                                             }
-                                        }
-                                        repeat(columns - rowApps.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -589,7 +589,6 @@ fun LightFolderAppGridItem(
             .testTag("floating_item_${appInfo.packageName}")
     ) {
         Box(contentAlignment = Alignment.Center) {
-            // Tactile translucent glass tile
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = themeConfig.tileBackgroundColor,
@@ -598,7 +597,9 @@ fun LightFolderAppGridItem(
                 modifier = Modifier.size(themeConfig.iconTileSizeDp.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val bitmap = AppIconCache.get(appInfo.packageName)
+                    val bitmap = remember(appInfo.packageName) {
+                        AppIconCache.get(appInfo.packageName)
+                    }
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
@@ -628,7 +629,7 @@ fun LightFolderAppGridItem(
                 }
             }
 
-            // Status indicator dot with custom statusBorderColor
+            // Status indicator dot
             Box(
                 modifier = Modifier
                     .size(10.5.dp)
@@ -658,7 +659,6 @@ fun LightFolderAppGridItem(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Display app name with crisp contrast in active theme
         val displayName = if (appInfo.appName.length > 12) {
             appInfo.appName.take(11) + "…"
         } else {
