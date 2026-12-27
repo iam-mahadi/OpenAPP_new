@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 data class FloatingThemePreset(
@@ -71,7 +72,7 @@ data class FloatingThemeConfig(
                 name = "Sunset Amber Glow",
                 description = "Pure white face with warm amber-rose bottom vibrance",
                 swatchColor = Color(0xFFFFFBEB),
-                accentColor = Color(0xFFD97706),
+                accentColor = Color(0xFFB45309),
                 isLightGlow = true
             ),
             FloatingThemePreset(
@@ -79,7 +80,7 @@ data class FloatingThemeConfig(
                 name = "Aurora Mint Glow",
                 description = "Crisp white face with fresh mint-emerald bottom vibrance",
                 swatchColor = Color(0xFFF0FDF4),
-                accentColor = Color(0xFF059669),
+                accentColor = Color(0xFF047857),
                 isLightGlow = true
             ),
             FloatingThemePreset(
@@ -87,7 +88,7 @@ data class FloatingThemeConfig(
                 name = "Cyber Cyan Glow",
                 description = "Crisp white face with electric sky-blue bottom vibrance",
                 swatchColor = Color(0xFFF0F9FF),
-                accentColor = Color(0xFF0284C7),
+                accentColor = Color(0xFF0369A1),
                 isLightGlow = true
             ),
             FloatingThemePreset(
@@ -95,7 +96,7 @@ data class FloatingThemeConfig(
                 name = "Pastel Rose Glow",
                 description = "White face with soft elegant rose bottom vibrance",
                 swatchColor = Color(0xFFFFF1F2),
-                accentColor = Color(0xFFE11D48),
+                accentColor = Color(0xFFBE123C),
                 isLightGlow = true
             ),
             FloatingThemePreset(
@@ -103,7 +104,7 @@ data class FloatingThemeConfig(
                 name = "Iris Violet Glow",
                 description = "White face with luminous royal violet bottom vibrance",
                 swatchColor = Color(0xFFFAF5FF),
-                accentColor = Color(0xFF7C3AED),
+                accentColor = Color(0xFF6D28D9),
                 isLightGlow = true
             ),
             FloatingThemePreset(
@@ -111,7 +112,7 @@ data class FloatingThemeConfig(
                 name = "Frosted Glass",
                 description = "Classic translucent acrylic with clean blue accents",
                 swatchColor = Color(0xFFE2E8F0),
-                accentColor = Color(0xFF2563EB)
+                accentColor = Color(0xFF1D4ED8)
             ),
             FloatingThemePreset(
                 id = PRESET_DARK_SMOKE,
@@ -125,7 +126,7 @@ data class FloatingThemeConfig(
                 name = "Pure AMOLED",
                 description = "Deep minimalist black with crisp contrast",
                 swatchColor = Color(0xFF090D16),
-                accentColor = Color(0xFF10B981)
+                accentColor = Color(0xFF34D399)
             )
         )
 
@@ -140,6 +141,28 @@ data class FloatingThemeConfig(
             0xFFE11D48 to "Rose",
             0xFFD97706 to "Amber"
         )
+
+        fun contrastRatio(foreground: Color, background: Color): Float {
+            val l1 = foreground.luminance()
+            val l2 = background.luminance()
+            val lighter = maxOf(l1, l2)
+            val darker = minOf(l1, l2)
+            return (lighter + 0.05f) / (darker + 0.05f)
+        }
+
+        fun selectHighContrastForeground(
+            background: Color,
+            darkOption: Color = Color(0xFF0F172A),
+            lightOption: Color = Color(0xFFF8FAFC)
+        ): Color {
+            val darkRatio = contrastRatio(darkOption, background)
+            val lightRatio = contrastRatio(lightOption, background)
+            val preferred = if (darkRatio >= lightRatio) darkOption else lightOption
+            if (contrastRatio(preferred, background) >= 4.5f) return preferred
+            val blackRatio = contrastRatio(Color.Black, background)
+            val whiteRatio = contrastRatio(Color.White, background)
+            return if (blackRatio >= whiteRatio) Color.Black else Color.White
+        }
 
         fun resolveDynamicWallpaperColor(context: Context?): Color {
             if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -240,88 +263,120 @@ data class FloatingThemeConfig(
 
             return when (presetId) {
                 PRESET_DYNAMIC_MONET -> createLightGlowConfig(dynamicColor, PRESET_DYNAMIC_MONET)
-                PRESET_SUNSET_GLOW -> createLightGlowConfig(Color(0xFFD97706), PRESET_SUNSET_GLOW)
-                PRESET_AURORA_GLOW -> createLightGlowConfig(Color(0xFF059669), PRESET_AURORA_GLOW)
-                PRESET_CYBER_GLOW -> createLightGlowConfig(Color(0xFF0284C7), PRESET_CYBER_GLOW)
-                PRESET_ROSE_GLOW -> createLightGlowConfig(Color(0xFFE11D48), PRESET_ROSE_GLOW)
-                PRESET_VIOLET_GLOW -> createLightGlowConfig(Color(0xFF7C3AED), PRESET_VIOLET_GLOW)
+                PRESET_SUNSET_GLOW -> createLightGlowConfig(Color(0xFFB45309), PRESET_SUNSET_GLOW)
+                PRESET_AURORA_GLOW -> createLightGlowConfig(Color(0xFF047857), PRESET_AURORA_GLOW)
+                PRESET_CYBER_GLOW -> createLightGlowConfig(Color(0xFF0369A1), PRESET_CYBER_GLOW)
+                PRESET_ROSE_GLOW -> createLightGlowConfig(Color(0xFFBE123C), PRESET_ROSE_GLOW)
+                PRESET_VIOLET_GLOW -> createLightGlowConfig(Color(0xFF6D28D9), PRESET_VIOLET_GLOW)
 
-                PRESET_DARK_SMOKE -> FloatingThemeConfig(
-                    presetId = PRESET_DARK_SMOKE,
-                    backgroundBrush = Brush.verticalGradient(
-                        listOf(
-                            Color(0xEB1E293B),
-                            Color(0xD90F172A),
-                            Color(0xCC090D16)
-                        )
-                    ),
-                    cardBorder = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.22f)),
-                    titleColor = Color(0xFFF8FAFC),
-                    subtitleColor = Color(0xFF94A3B8),
-                    accentColor = if (useDynamicWallpaperColor) dynamicColor else Color(0xFF60A5FA),
-                    tileBackgroundColor = Color.White.copy(alpha = 0.12f),
-                    tileBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                    statusBorderColor = Color(0xFF0F172A),
-                    dividerBrush = Brush.horizontalGradient(
-                        listOf(Color(0x10FFFFFF), Color(0x35FFFFFF), Color(0x10FFFFFF))
-                    ),
-                    actionButtonBg = Color.White.copy(alpha = 0.14f),
-                    actionButtonBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    actionButtonIconColor = Color(0xFFF8FAFC),
-                    scrimColor = Color.Black.copy(alpha = 0.40f),
-                    windowWidthDp = windowWidth,
-                    maxHeightDp = maxHeight,
-                    iconTileSizeDp = iconTileSize,
-                    iconSizeDp = iconSize,
-                    gridColumns = columns,
-                    headerTitleText = effectiveTitle,
-                    showSubtitle = showSubtitle,
-                    subtitleText = subtitleText,
-                    headerLayout = headerLayout,
-                    cardPaddingDp = cardPadding,
-                    useDynamicWallpaperColor = useDynamicWallpaperColor
-                )
+                PRESET_DARK_SMOKE -> {
+                    val topAlpha = (clampedOpacity + 0.14f).coerceAtMost(1.0f)
+                    val midAlpha = clampedOpacity
+                    val botAlpha = (clampedOpacity - 0.06f).coerceAtLeast(0.18f)
+                    FloatingThemeConfig(
+                        presetId = PRESET_DARK_SMOKE,
+                        backgroundBrush = Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF1E293B).copy(alpha = topAlpha),
+                                Color(0xFF0F172A).copy(alpha = midAlpha),
+                                Color(0xFF090D16).copy(alpha = botAlpha)
+                            )
+                        ),
+                        cardBorder = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.22f)),
+                        titleColor = Color(0xFFF8FAFC),
+                        subtitleColor = Color(0xFF94A3B8),
+                        accentColor = if (useDynamicWallpaperColor) dynamicColor else Color(0xFF60A5FA),
+                        tileBackgroundColor = Color.White.copy(alpha = 0.12f),
+                        tileBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        statusBorderColor = Color(0xFF0F172A),
+                        dividerBrush = Brush.horizontalGradient(
+                            listOf(Color(0x10FFFFFF), Color(0x35FFFFFF), Color(0x10FFFFFF))
+                        ),
+                        actionButtonBg = Color.White.copy(alpha = 0.14f),
+                        actionButtonBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        actionButtonIconColor = Color(0xFFF8FAFC),
+                        scrimColor = scrimColor,
+                        windowWidthDp = windowWidth,
+                        maxHeightDp = maxHeight,
+                        iconTileSizeDp = iconTileSize,
+                        iconSizeDp = iconSize,
+                        gridColumns = columns,
+                        headerTitleText = effectiveTitle,
+                        showSubtitle = showSubtitle,
+                        subtitleText = subtitleText,
+                        headerLayout = headerLayout,
+                        cardPaddingDp = cardPadding,
+                        useDynamicWallpaperColor = useDynamicWallpaperColor
+                    )
+                }
 
-                PRESET_PURE_DARK -> FloatingThemeConfig(
-                    presetId = PRESET_PURE_DARK,
-                    backgroundBrush = Brush.verticalGradient(
-                        listOf(
-                            Color(0xF00A0D14),
-                            Color(0xF505070B),
-                            Color(0xF5000000)
-                        )
-                    ),
-                    cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                    titleColor = Color(0xFFFFFFFF),
-                    subtitleColor = Color(0xFF64748B),
-                    accentColor = if (useDynamicWallpaperColor) dynamicColor else Color(0xFF10B981),
-                    tileBackgroundColor = Color(0xFF161C26),
-                    tileBorder = BorderStroke(1.dp, Color(0xFF263346)),
-                    statusBorderColor = Color(0xFF05070B),
-                    dividerBrush = Brush.horizontalGradient(
-                        listOf(Color(0x15FFFFFF), Color(0x30FFFFFF), Color(0x15FFFFFF))
-                    ),
-                    actionButtonBg = Color(0xFF1E2633),
-                    actionButtonBorder = BorderStroke(1.dp, Color(0xFF334155)),
-                    actionButtonIconColor = Color(0xFFE2E8F0),
-                    scrimColor = Color.Black.copy(alpha = 0.45f),
-                    windowWidthDp = windowWidth,
-                    maxHeightDp = maxHeight,
-                    iconTileSizeDp = iconTileSize,
-                    iconSizeDp = iconSize,
-                    gridColumns = columns,
-                    headerTitleText = effectiveTitle,
-                    showSubtitle = showSubtitle,
-                    subtitleText = subtitleText,
-                    headerLayout = headerLayout,
-                    cardPaddingDp = cardPadding,
-                    useDynamicWallpaperColor = useDynamicWallpaperColor
-                )
+                PRESET_PURE_DARK -> {
+                    val topAlpha = clampedOpacity
+                    val midAlpha = (clampedOpacity + 0.06f).coerceAtMost(1.0f)
+                    val botAlpha = (clampedOpacity + 0.10f).coerceAtMost(1.0f)
+                    FloatingThemeConfig(
+                        presetId = PRESET_PURE_DARK,
+                        backgroundBrush = Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF0A0D14).copy(alpha = topAlpha),
+                                Color(0xFF05070B).copy(alpha = midAlpha),
+                                Color(0xFF000000).copy(alpha = botAlpha)
+                            )
+                        ),
+                        cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        titleColor = Color(0xFFFFFFFF),
+                        subtitleColor = Color(0xFF94A3B8),
+                        accentColor = if (useDynamicWallpaperColor) dynamicColor else Color(0xFF34D399),
+                        tileBackgroundColor = Color(0xFF161C26),
+                        tileBorder = BorderStroke(1.dp, Color(0xFF263346)),
+                        statusBorderColor = Color(0xFF05070B),
+                        dividerBrush = Brush.horizontalGradient(
+                            listOf(Color(0x15FFFFFF), Color(0x30FFFFFF), Color(0x15FFFFFF))
+                        ),
+                        actionButtonBg = Color(0xFF1E2633),
+                        actionButtonBorder = BorderStroke(1.dp, Color(0xFF334155)),
+                        actionButtonIconColor = Color(0xFFE2E8F0),
+                        scrimColor = scrimColor,
+                        windowWidthDp = windowWidth,
+                        maxHeightDp = maxHeight,
+                        iconTileSizeDp = iconTileSize,
+                        iconSizeDp = iconSize,
+                        gridColumns = columns,
+                        headerTitleText = effectiveTitle,
+                        showSubtitle = showSubtitle,
+                        subtitleText = subtitleText,
+                        headerLayout = headerLayout,
+                        cardPaddingDp = cardPadding,
+                        useDynamicWallpaperColor = useDynamicWallpaperColor
+                    )
+                }
 
                 PRESET_CUSTOM -> {
                     val baseColor = Color(customBgColor)
-                    val luminance = (baseColor.red * 0.299f + baseColor.green * 0.587f + baseColor.blue * 0.114f)
-                    val isDark = luminance < 0.5f
+                    val selectedText = selectHighContrastForeground(
+                        background = baseColor,
+                        darkOption = Color(0xFF0F172A),
+                        lightOption = Color(0xFFF8FAFC)
+                    )
+                    val isDark = selectedText.luminance() > 0.5f
+                    val chosenSubtitle = if (isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
+                    val safeSubtitle = if (contrastRatio(chosenSubtitle, baseColor) >= 4.5f) {
+                        chosenSubtitle
+                    } else {
+                        selectedText
+                    }
+                    val candidateAccent = if (useDynamicWallpaperColor) {
+                        dynamicColor
+                    } else if (isDark) {
+                        Color(0xFF93C5FD)
+                    } else {
+                        Color(0xFF1D4ED8)
+                    }
+                    val safeAccent = if (contrastRatio(candidateAccent, baseColor) >= 4.5f) {
+                        candidateAccent
+                    } else {
+                        selectedText
+                    }
 
                     val topColor = baseColor.copy(alpha = (clampedOpacity + 0.12f).coerceAtMost(1.0f))
                     val midColor = baseColor.copy(alpha = clampedOpacity)
@@ -334,10 +389,10 @@ data class FloatingThemeConfig(
                             1.2.dp,
                             if (isDark) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.85f)
                         ),
-                        titleColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
-                        subtitleColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
-                        accentColor = if (useDynamicWallpaperColor) dynamicColor else (if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)),
-                        tileBackgroundColor = if (isDark) Color.White.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.60f),
+                        titleColor = selectedText,
+                        subtitleColor = safeSubtitle,
+                        accentColor = safeAccent,
+                        tileBackgroundColor = if (isDark) Color.White.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.65f),
                         tileBorder = BorderStroke(
                             1.dp,
                             if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.80f)
@@ -350,12 +405,12 @@ data class FloatingThemeConfig(
                                 (if (isDark) Color.White else Color.Black).copy(alpha = 0.10f)
                             )
                         ),
-                        actionButtonBg = if (isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.65f),
+                        actionButtonBg = if (isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.72f),
                         actionButtonBorder = BorderStroke(
                             1.dp,
                             if (isDark) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.85f)
                         ),
-                        actionButtonIconColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF334155),
+                        actionButtonIconColor = selectedText,
                         scrimColor = scrimColor,
                         windowWidthDp = windowWidth,
                         maxHeightDp = maxHeight,
@@ -384,7 +439,7 @@ data class FloatingThemeConfig(
                     cardBorder = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.85f)),
                     titleColor = Color(0xFF0F172A),
                     subtitleColor = Color(0xFF475569),
-                    accentColor = if (useDynamicWallpaperColor) dynamicColor else Color(0xFF2563EB),
+                    accentColor = if (useDynamicWallpaperColor) dynamicColor else Color(0xFF1D4ED8),
                     tileBackgroundColor = Color.White.copy(alpha = 0.58f),
                     tileBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
                     statusBorderColor = Color.White,

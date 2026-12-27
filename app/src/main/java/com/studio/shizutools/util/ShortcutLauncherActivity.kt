@@ -25,7 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
-import com.studio.shizutools.data.preferences.UserPreferencesRepository
+import com.studio.shizutools.OpenAppApplication
+import com.studio.shizutools.data.db.FreezeHistoryEntity
 import com.studio.shizutools.service.TempLaunchService
 import com.studio.shizutools.shizuku.ShizukuManager
 import com.studio.shizutools.ui.theme.ShizuToolsTheme
@@ -47,22 +48,24 @@ class ShortcutLauncherActivity : ComponentActivity() {
         val pkg = intent.getStringExtra(ShortcutHelper.EXTRA_PACKAGE_NAME)
             ?: intent.getStringExtra(TempLaunchService.EXTRA_PKG_NAME)
 
-        val intentTimeout = intent.getIntExtra(ShortcutHelper.EXTRA_TIMEOUT_MINUTES, -1)
-
-        if (pkg.isNullOrBlank()) {
+        if (!PackageValidator.isValidInstalledPackage(this, pkg) || PackageValidator.isCriticalPackage(pkg)) {
+            Log.w("ShortcutLauncher", "Blocked invalid, uninstalled, or critical package: $pkg")
             finish()
             return
         }
+        val validPkg = pkg!!
 
         val appName = try {
-            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+            val appInfo = packageManager.getApplicationInfo(validPkg, 0)
             packageManager.getApplicationLabel(appInfo).toString()
         } catch (e: Exception) {
-            pkg
+            validPkg
         }
 
+        val themeMode = FloatingFastConfig.get(applicationContext).themeMode
+
         setContent {
-            ShizuToolsTheme {
+            ShizuToolsTheme(themeMode = themeMode) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -103,34 +106,52 @@ class ShortcutLauncherActivity : ComponentActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val repo = UserPreferencesRepository(applicationContext)
+                val repo = OpenAppApplication.preferencesRepository(applicationContext)
                 val settings = repo.userSettingsFlow.first()
-                // Use live settings timeout so updated settings apply to existing shortcuts
-                val timeoutMins = if (intentTimeout > 0 && intentTimeout != 5) intentTimeout else settings.timeoutMinutes
+                val db = OpenAppApplication.database(applicationContext)
+                // Always use live settings timeout so updated settings apply to all shortcuts
+                val timeoutMins = settings.timeoutMinutes
 
-                // 1. Unfreeze app via Shizuku (safe async call)
+                // 1. Unfreeze app via Shizuku and sync Room freeze state
                 try {
-                    ShizukuManager.unfreezeApp(pkg)
+                    val unfreezeRes = ShizukuManager.unfreezeApp(validPkg)
+                    if (unfreezeRes.success) {
+                        runCatching {
+                            db.appDao().updateFreezeState(validPkg, false)
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.e("ShortcutLauncher", "Failed to unfreeze app", e)
                 }
 
                 // 2. Start target app
-                val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                val launchIntent = packageManager.getLaunchIntentForPackage(validPkg)?.apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                 }
                 if (launchIntent != null) {
                     startActivity(launchIntent)
                 }
 
-                // 3. Start auto-freeze service with user's configured timeout concurrently
+                // 3. Record TEMP_LAUNCH history
+                runCatching {
+                    db.freezeHistoryDao().insertHistory(
+                        FreezeHistoryEntity(
+                            packageName = validPkg,
+                            appName = appName,
+                            action = "TEMP_LAUNCH"
+                        )
+                    )
+                }
+
+                // 4. Start auto-freeze service without duplicating unfreeze/launch
                 try {
                     TempLaunchService.startService(
                         context = applicationContext,
-                        packageName = pkg,
+                        packageName = validPkg,
                         timeoutMinutes = timeoutMins,
                         autoFreezeRecent = settings.autoDisableOnRecentClear,
-                        showNotification = settings.showPersistentNotification
+                        showNotification = settings.showPersistentNotification,
+                        alreadyLaunched = true
                     )
                 } catch (e: Exception) {
                     Log.e("ShortcutLauncher", "Failed to start service", e)

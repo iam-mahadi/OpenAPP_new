@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,14 +44,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,51 +57,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.shizutools.data.repository.AppInfo
-import com.studio.shizutools.ui.theme.ActiveBadgeBg
-import com.studio.shizutools.ui.theme.ActiveBadgeBgDark
-import com.studio.shizutools.ui.theme.FrozenBadgeBg
-import com.studio.shizutools.ui.theme.FrozenBadgeBgDark
-import com.studio.shizutools.util.AppIconCache
+import com.studio.shizutools.ui.theme.StatusDotActiveDark
+import com.studio.shizutools.ui.theme.StatusDotActiveLight
+import com.studio.shizutools.ui.theme.StatusDotFrozenDark
+import com.studio.shizutools.ui.theme.StatusDotFrozenLight
 
 /**
  * Compact single-row Material 3 card for pinned apps with dedicated play button,
  * corner high-contrast status indicator dot, package copy on long-press,
  * and modern M3 ModalBottomSheet for one-handed 48dp+ actions.
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PinnedAppCard(
     appInfo: AppInfo,
     onTempLaunch: () -> Unit,
-    onCreateShortcut: () -> Unit,
-    onUnpin: (() -> Unit)? = null,
+    onMoreClick: () -> Unit,
     isDragging: Boolean = false,
-    dragModifier: Modifier = Modifier,
+    dragHandleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showBottomSheet by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isDark = isSystemInDarkTheme()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    // Direct RAM Bitmap retrieval without Coil overhead
-    val iconBitmap = remember(appInfo.packageName) {
-        AppIconCache.get(appInfo.packageName) ?: run {
-            try {
-                val d = context.packageManager.getApplicationIcon(appInfo.packageName)
-                val bmp = AppIconCache.drawableToBitmap(d)
-                AppIconCache.put(appInfo.packageName, bmp)
-                bmp
-            } catch (e: Exception) {
-                null
-            }
-        }
-    }
+    // Async IO-backed icon retrieval with Frame-0 RAM LruCache hit (pinned tier)
+    val iconBitmap = rememberAppIconBitmap(appInfo.packageName, isPinned = true)
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .then(dragModifier)
             .testTag("pinned_app_card_${appInfo.packageName}"),
         colors = CardDefaults.cardColors(
             containerColor = if (isDragging) {
@@ -136,15 +116,21 @@ fun PinnedAppCard(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Drag Handle for reordering
-            Icon(
-                imageVector = Icons.Default.DragHandle,
-                contentDescription = "Drag to reorder",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            // Drag Handle exclusively owns reorder drag gesture so card body long-press copy stays conflict-free
+            Box(
                 modifier = Modifier
-                    .size(20.dp)
-                    .padding(end = 4.dp)
-            )
+                    .size(width = 32.dp, height = 48.dp)
+                    .then(dragHandleModifier)
+                    .testTag("drag_handle_${appInfo.packageName}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DragHandle,
+                    contentDescription = "Drag to reorder",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
 
             // App Icon Container with Status Dot
             Box(
@@ -174,11 +160,11 @@ fun PinnedAppCard(
                     }
                 }
 
-                // High-contrast corner status indicator dot
+                // High-contrast corner status indicator dot (WCAG UI & AA contrast)
                 val statusDotColor = if (isDark) {
-                    if (appInfo.isFrozen) FrozenBadgeBgDark else ActiveBadgeBgDark
+                    if (appInfo.isFrozen) StatusDotFrozenDark else StatusDotActiveDark
                 } else {
-                    if (appInfo.isFrozen) FrozenBadgeBg else ActiveBadgeBg
+                    if (appInfo.isFrozen) StatusDotFrozenLight else StatusDotActiveLight
                 }
                 Box(
                     modifier = Modifier
@@ -232,9 +218,9 @@ fun PinnedAppCard(
                 )
             }
 
-            // More Options Button (Triggers M3 ModalBottomSheet)
+            // More Options Button (Triggers hoisted M3 ModalBottomSheet)
             IconButton(
-                onClick = { showBottomSheet = true },
+                onClick = onMoreClick,
                 modifier = Modifier.testTag("btn_more_${appInfo.packageName}")
             ) {
                 Icon(
@@ -245,105 +231,115 @@ fun PinnedAppCard(
             }
         }
     }
+}
 
-    // Modern Material 3 ModalBottomSheet with 48dp touch targets
-    if (showBottomSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showBottomSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PinnedAppOptionsBottomSheet(
+    appInfo: AppInfo,
+    onDismiss: () -> Unit,
+    onTempLaunch: () -> Unit,
+    onCreateShortcut: () -> Unit,
+    onUnpin: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val iconBitmap = rememberAppIconBitmap(appInfo.packageName, isPinned = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Header in sheet
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (iconBitmap != null) {
-                        Image(
-                            bitmap = iconBitmap.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = appInfo.appName,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = appInfo.packageName,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                BottomSheetOptionItem(
-                    icon = Icons.Default.PlayArrow,
-                    title = "Launch Temporarily",
-                    subtitle = "Unfreeze with automatic timer countdown",
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        showBottomSheet = false
-                        onTempLaunch()
-                    }
-                )
-
-                BottomSheetOptionItem(
-                    icon = Icons.Default.AddHome,
-                    title = "Create Home Shortcut",
-                    subtitle = "Add 1-tap temporary launch icon to home screen",
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        showBottomSheet = false
-                        onCreateShortcut()
-                    }
-                )
-
-                BottomSheetOptionItem(
-                    icon = Icons.Default.ContentCopy,
-                    title = "Copy Package Name",
-                    subtitle = appInfo.packageName,
-                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = {
-                        showBottomSheet = false
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, "Copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
-                    }
-                )
-
-                if (onUnpin != null) {
-                    BottomSheetOptionItem(
-                        icon = Icons.Default.PushPin,
-                        title = "Unpin from Folder",
-                        subtitle = "Remove app from floating folder",
-                        iconTint = MaterialTheme.colorScheme.error,
-                        titleColor = MaterialTheme.colorScheme.error,
-                        onClick = {
-                            showBottomSheet = false
-                            onUnpin()
-                        }
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
                     )
                 }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = appInfo.appName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = appInfo.packageName,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            BottomSheetOptionItem(
+                icon = Icons.Default.PlayArrow,
+                title = "Launch Temporarily",
+                subtitle = "Unfreeze with automatic timer countdown",
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = {
+                    onDismiss()
+                    onTempLaunch()
+                }
+            )
+
+            BottomSheetOptionItem(
+                icon = Icons.Default.AddHome,
+                title = "Create Home Shortcut",
+                subtitle = "Add 1-tap temporary launch icon to home screen",
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = {
+                    onDismiss()
+                    onCreateShortcut()
+                }
+            )
+
+            BottomSheetOptionItem(
+                icon = Icons.Default.ContentCopy,
+                title = "Copy Package Name",
+                subtitle = appInfo.packageName,
+                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = {
+                    onDismiss()
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
+                    clipboard.setPrimaryClip(clip)
+                    Toast.makeText(context, "Copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
+                }
+            )
+
+            if (onUnpin != null) {
+                BottomSheetOptionItem(
+                    icon = Icons.Default.PushPin,
+                    title = "Unpin from Folder",
+                    subtitle = "Remove app from floating folder",
+                    iconTint = MaterialTheme.colorScheme.error,
+                    titleColor = MaterialTheme.colorScheme.error,
+                    onClick = {
+                        onDismiss()
+                        onUnpin()
+                    }
+                )
             }
         }
     }

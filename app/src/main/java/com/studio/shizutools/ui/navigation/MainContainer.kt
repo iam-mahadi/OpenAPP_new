@@ -1,5 +1,11 @@
 package com.studio.shizutools.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,9 +18,11 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,12 +40,6 @@ import com.studio.shizutools.ui.settings.SettingsScreen
 import com.studio.shizutools.ui.settings.SettingsViewModel
 import kotlinx.coroutines.launch
 
-object NavRoutes {
-    const val HOME = "home"
-    const val APPS = "apps"
-    const val SETTINGS = "settings"
-}
-
 @Composable
 fun MainContainer(
     homeViewModel: HomeViewModel,
@@ -48,10 +50,10 @@ fun MainContainer(
     val coroutineScope = rememberCoroutineScope()
     var isSettingsOpen by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (!isSettingsOpen) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
                 NavigationBar {
                     NavigationBarItem(
                         selected = pagerState.currentPage == 0,
@@ -84,38 +86,43 @@ fun MainContainer(
                     )
                 }
             }
+        ) { innerPadding ->
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isSettingsOpen,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+            ) { page ->
+                when (page) {
+                    0 -> HomeScreen(
+                        viewModel = homeViewModel,
+                        onNavigateToApps = {
+                            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                        },
+                        onNavigateToSettings = { isSettingsOpen = true }
+                    )
+                    1 -> AppsScreen(
+                        viewModel = appsViewModel
+                    )
+                }
+            }
         }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
+
+        AnimatedVisibility(
+            visible = isSettingsOpen,
+            enter = fadeIn(animationSpec = tween(220)) + slideInVertically(animationSpec = tween(220)) { it / 16 },
+            exit = fadeOut(animationSpec = tween(180)) + slideOutVertically(animationSpec = tween(180)) { it / 16 }
         ) {
-            if (isSettingsOpen) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
                 SettingsScreen(
                     viewModel = settingsViewModel,
                     onNavigateBack = { isSettingsOpen = false }
                 )
-            } else {
-                HorizontalPager(
-                    state = pagerState,
-                    userScrollEnabled = true,
-                    beyondViewportPageCount = 0,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    when (page) {
-                        0 -> HomeScreen(
-                            viewModel = homeViewModel,
-                            onNavigateToApps = {
-                                coroutineScope.launch { pagerState.animateScrollToPage(1) }
-                            },
-                            onNavigateToSettings = { isSettingsOpen = true }
-                        )
-                        1 -> AppsScreen(
-                            viewModel = appsViewModel
-                        )
-                    }
-                }
             }
         }
     }

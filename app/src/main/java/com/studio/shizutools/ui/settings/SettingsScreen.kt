@@ -1,14 +1,21 @@
 package com.studio.shizutools.ui.settings
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,14 +24,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -86,6 +98,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -97,8 +110,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.studio.shizutools.data.backup.BackupManager
-import com.studio.shizutools.ui.theme.StatusGreen
-import com.studio.shizutools.ui.theme.StatusRed
+import com.studio.shizutools.ui.theme.adaptiveStatusGreen
+import com.studio.shizutools.ui.theme.adaptiveStatusRed
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -111,6 +124,8 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val statusGreen = adaptiveStatusGreen()
+    val statusRed = adaptiveStatusRed()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val dryRunPreview by viewModel.dryRunPreview.collectAsStateWithLifecycle()
     val settings = uiState.userSettings
@@ -122,17 +137,70 @@ fun SettingsScreen(
     var isImportJsonPreview by remember { mutableStateOf(false) }
     var showCustomTimeoutDialog by remember { mutableStateOf(false) }
     var customTimeoutInputText by remember { mutableStateOf("") }
+    var showAllHistory by rememberSaveable { mutableStateOf(false) }
+    val displayedHistory = remember(uiState.freezeHistoryList, showAllHistory) {
+        if (showAllHistory) uiState.freezeHistoryList else uiState.freezeHistoryList.take(10)
+    }
+
+    var hasNotificationPermission by remember { mutableStateOf(true) }
+    var canPostPromotedNotifications by remember { mutableStateOf(false) }
+    var canDrawOverlays by remember { mutableStateOf(true) }
+
+    fun refreshPermissionStates() {
+        val nmCompat = NotificationManagerCompat.from(context)
+        hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED && nmCompat.areNotificationsEnabled()
+        } else {
+            nmCompat.areNotificationsEnabled()
+        }
+        canPostPromotedNotifications = if (Build.VERSION.SDK_INT >= 36) {
+            nmCompat.canPostPromotedNotifications()
+        } else {
+            false
+        }
+        canDrawOverlays = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        refreshPermissionStates()
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFromUri(uri)
+        }
+    }
 
     BackHandler {
         onNavigateBack()
     }
 
-    // Refresh battery optimization status when returning from settings
+    // Refresh battery, notification, Live Update, and overlay statuses when returning from system settings
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.loadInitialState(context)
+                viewModel.loadInitialState()
+                refreshPermissionStates()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -142,7 +210,8 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.loadInitialState(context)
+        viewModel.loadInitialState()
+        refreshPermissionStates()
     }
 
     LaunchedEffect(uiState.backupMessage) {
@@ -169,7 +238,9 @@ fun SettingsScreen(
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                windowInsets = WindowInsets.statusBars,
+                windowInsets = WindowInsets.statusBars.union(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                ),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -180,6 +251,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -221,9 +293,9 @@ fun SettingsScreen(
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (uiState.isBatteryOptimizationIgnored) {
-                                StatusGreen.copy(alpha = 0.15f)
+                                statusGreen.copy(alpha = 0.15f)
                             } else {
-                                StatusRed.copy(alpha = 0.15f)
+                                statusRed.copy(alpha = 0.15f)
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -234,7 +306,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = if (uiState.isBatteryOptimizationIgnored) Icons.Default.CheckCircle else Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = if (uiState.isBatteryOptimizationIgnored) StatusGreen else StatusRed,
+                                    tint = if (uiState.isBatteryOptimizationIgnored) statusGreen else statusRed,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -246,7 +318,7 @@ fun SettingsScreen(
                                     },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (uiState.isBatteryOptimizationIgnored) StatusGreen else StatusRed
+                                    color = if (uiState.isBatteryOptimizationIgnored) statusGreen else statusRed
                                 )
                             }
                         }
@@ -313,7 +385,12 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                                    val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(backup.timestamp))
+                                    val backupDateFormatter = remember {
+                                        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+                                    }
+                                    val dateStr = remember(backup.timestamp) {
+                                        backupDateFormatter.format(Date(backup.timestamp))
+                                    }
                                     Text(
                                         text = "Latest Backup: $dateStr",
                                         fontWeight = FontWeight.Bold,
@@ -338,13 +415,17 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { viewModel.createBackup(context) },
+                                onClick = { viewModel.createBackup() },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp),
                                 enabled = !uiState.isOperationInProgress
                             ) {
                                 if (uiState.isOperationInProgress) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
                                 } else {
                                     Icon(imageVector = Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -356,7 +437,7 @@ fun SettingsScreen(
                                 onClick = {
                                     if (uiState.latestBackup != null) {
                                         isImportJsonPreview = false
-                                        viewModel.requestDryRunPreview(context)
+                                        viewModel.requestDryRunPreview()
                                     } else {
                                         Toast.makeText(context, "No backup found yet. Create one first!", Toast.LENGTH_SHORT).show()
                                     }
@@ -425,10 +506,31 @@ fun SettingsScreen(
                             }
 
                             OutlinedButton(
+                                onClick = {
+                                    val dateTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                    exportBackupLauncher.launch("openapp_backup_$dateTag.json")
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("btn_export_backup_file")
+                            ) {
+                                Text("Export File", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("btn_import_backup_file")
+                            ) {
+                                Text("Import File", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+
+                            OutlinedButton(
                                 onClick = { showImportJsonDialog = true },
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Import", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("Paste JSON", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -536,28 +638,163 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Show Persistent Notification",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = "Display countdown controls while an app is temporarily unfrozen.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Show Persistent Notification",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Display countdown controls while an app is temporarily unfrozen.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.showPersistentNotification,
+                                onCheckedChange = { viewModel.setShowPersistentNotification(it) },
+                                modifier = Modifier.testTag("switch_notif")
                             )
                         }
-                        Switch(
-                            checked = settings.showPersistentNotification,
-                            onCheckedChange = { viewModel.setShowPersistentNotification(it) },
-                            modifier = Modifier.testTag("switch_notif")
-                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Notification Permission Status
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (hasNotificationPermission) {
+                                statusGreen.copy(alpha = 0.14f)
+                            } else {
+                                statusRed.copy(alpha = 0.14f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (hasNotificationPermission) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = if (hasNotificationPermission) statusGreen else statusRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (hasNotificationPermission) {
+                                            "Notifications: Allowed"
+                                        } else {
+                                            "Notifications: Blocked (Required for timer & Freeze buttons)"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (hasNotificationPermission) statusGreen else statusRed
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!hasNotificationPermission) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        try {
+                                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                            context.startActivity(intent)
+                                        } catch (_: ActivityNotFoundException) {
+                                            Toast.makeText(context, "Unable to open notification settings", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("btn_request_notifications"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Enable Notifications Permission")
+                            }
+                        }
+
+                        // Android 16 (API 36+) Live Updates Promoted Notifications
+                        if (Build.VERSION.SDK_INT >= 36) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (canPostPromotedNotifications) {
+                                    statusGreen.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (canPostPromotedNotifications) Icons.Default.CheckCircle else Icons.Default.Notifications,
+                                        contentDescription = null,
+                                        tint = if (canPostPromotedNotifications) statusGreen else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (canPostPromotedNotifications) {
+                                            "Android 16 Live Updates: Enabled"
+                                        } else {
+                                            "Android 16 Live Updates: Disabled"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (canPostPromotedNotifications) statusGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(
+                                            context,
+                                            "Live Update promotion settings unavailable on this device",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("btn_live_update_settings"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Configure Android 16 Live Updates")
+                            }
+                        }
                     }
                 }
             }
@@ -565,6 +802,88 @@ fun SettingsScreen(
             // 5. Floating Window Appearance & Customization Studio
             item {
                 SectionHeader(title = "Floating Window Appearance", icon = Icons.Default.Layers)
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Overlay Window Permission",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Required to display the floating pinned folder instantly over other apps with zero transition delay.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (canDrawOverlays) {
+                                statusGreen.copy(alpha = 0.14f)
+                            } else {
+                                statusRed.copy(alpha = 0.14f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (canDrawOverlays) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = if (canDrawOverlays) statusGreen else statusRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (canDrawOverlays) {
+                                        "Display Over Other Apps: Granted"
+                                    } else {
+                                        "Display Over Other Apps: Not Granted"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (canDrawOverlays) statusGreen else statusRed
+                                )
+                            }
+                        }
+
+                        if (!canDrawOverlays && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    try {
+                                        val intent = Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                        context.startActivity(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(
+                                            context,
+                                            "Overlay permission settings not available",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("btn_overlay_permission"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Grant Display Over Other Apps")
+                            }
+                        }
+                    }
+                }
 
                 FloatingThemeSettingsCard(
                     settings = settings,
@@ -646,6 +965,16 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = when (settings.optimizationProfile) {
+                                "AGGRESSIVE" -> "Force-stops apps via Shizuku before freezing to immediately reclaim RAM."
+                                "BATTERY_SAVER" -> "Disables packages cleanly with minimal background overhead."
+                                else -> "Standard freeze mode preserving smooth app state restoration."
+                            },
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -683,7 +1012,7 @@ fun SettingsScreen(
             }
 
             items(
-                items = uiState.freezeHistoryList.take(10),
+                items = displayedHistory,
                 key = { log -> "${log.id}_${log.packageName}_${log.timestamp}" }
             ) { log ->
                 Card(
@@ -715,6 +1044,26 @@ fun SettingsScreen(
                             text = dateStr,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (uiState.freezeHistoryList.size > 10) {
+                item {
+                    TextButton(
+                        onClick = { showAllHistory = !showAllHistory },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_toggle_all_history")
+                    ) {
+                        Text(
+                            text = if (showAllHistory) {
+                                "Show fewer logs (10)"
+                            } else {
+                                "Show all (${uiState.freezeHistoryList.size})"
+                            },
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -764,7 +1113,7 @@ fun SettingsScreen(
                 Icon(
                     imageVector = if (preview.isValid) Icons.Default.CheckCircle else Icons.Default.Warning,
                     contentDescription = null,
-                    tint = if (preview.isValid) StatusGreen else MaterialTheme.colorScheme.error,
+                    tint = if (preview.isValid) statusGreen else MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(30.dp)
                 )
             },
@@ -777,7 +1126,12 @@ fun SettingsScreen(
             },
             text = {
                 if (preview.isValid) {
-                    val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(preview.timestamp))
+                    val previewDateFormatter = remember {
+                        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+                    }
+                    val dateStr = remember(preview.timestamp) {
+                        previewDateFormatter.format(Date(preview.timestamp))
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -847,10 +1201,10 @@ fun SettingsScreen(
                             val json = importJsonText
                             viewModel.clearDryRunPreview()
                             if (isJson) {
-                                viewModel.restoreFromJson(context, json.trim())
+                                viewModel.restoreFromJson(json.trim())
                                 importJsonText = ""
                             } else {
-                                viewModel.restoreBackup(context)
+                                viewModel.restoreBackup()
                             }
                         }
                     ) {
@@ -896,7 +1250,7 @@ fun SettingsScreen(
                         if (importJsonText.isNotBlank()) {
                             showImportJsonDialog = false
                             isImportJsonPreview = true
-                            viewModel.requestDryRunPreview(context, importJsonText.trim())
+                            viewModel.requestDryRunPreview(importJsonText.trim())
                         } else {
                             Toast.makeText(context, "Please paste valid JSON", Toast.LENGTH_SHORT).show()
                         }

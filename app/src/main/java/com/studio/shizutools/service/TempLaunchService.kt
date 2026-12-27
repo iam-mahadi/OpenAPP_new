@@ -8,17 +8,23 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.studio.shizutools.MainActivity
-import com.studio.shizutools.data.db.AppDatabase
+import com.studio.shizutools.OpenAppApplication
+import com.studio.shizutools.R
 import com.studio.shizutools.data.db.FreezeHistoryEntity
 import com.studio.shizutools.shizuku.ShizukuManager
+import com.studio.shizutools.util.FloatingFastConfig
+import com.studio.shizutools.util.PackageValidator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +35,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 @Immutable
 data class ActiveTempSession(
@@ -70,16 +78,45 @@ class TempLaunchService : Service() {
         const val ACTION_FREEZE_ALL = "action_freeze_all"
         const val ACTION_EXTEND_TIME = "action_extend_time"
         const val ACTION_KEEP_ACTIVE = "action_keep_active"
-        const val ACTION_NOTIFICATION_DISMISSED = "action_notification_dismissed"
-        const val ACTION_NOTIFICATION_DISMISSED_ALL = "action_notification_dismissed_all"
 
         const val EXTRA_PKG_NAME = "extra_pkg_name"
         const val EXTRA_TIMEOUT_MINS = "extra_timeout_mins"
         const val EXTRA_EXTEND_MINS = "extra_extend_mins"
         const val EXTRA_AUTO_FREEZE_RECENT = "extra_auto_freeze_recent"
         const val EXTRA_SHOW_NOTIFICATION = "extra_show_notification"
+        const val EXTRA_ALREADY_LAUNCHED = "extra_already_launched"
 
-        private val RECENT_PKG_REGEX = Regex("""(?:A=\d+:|Task\{[^}]*\s)([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/""")
+        private val nextNotificationId = AtomicInteger(NOTIF_ID_BASE)
+
+        private val RECENT_TASK_REGEX =
+            Regex("""(?:A=\d+:|affinity=\d+:)([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)(?=[\s/}]|$)""")
+        private val RECENT_COMPONENT_REGEX =
+            Regex("""(?:I=|cmp=|realActivity=|mActivityComponent=|origActivity=)([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/""")
+
+        internal fun parseRecentsVisiblePackages(
+            recentsDump: String,
+            trackedPackages: Set<String>
+        ): Set<String> {
+            if (recentsDump.isBlank() || trackedPackages.isEmpty()) return emptySet()
+            val found = HashSet<String>()
+            RECENT_TASK_REGEX.findAll(recentsDump).forEach { match ->
+                val pkg = match.groupValues[1]
+                if (pkg in trackedPackages) {
+                    found.add(pkg)
+                }
+            }
+            RECENT_COMPONENT_REGEX.findAll(recentsDump).forEach { match ->
+                val pkg = match.groupValues[1]
+                if (pkg in trackedPackages) {
+                    found.add(pkg)
+                }
+            }
+            return found
+        }
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
 
         private val _activeSessionsFlow = MutableStateFlow<List<ActiveTempSession>>(emptyList())
         val activeSessionsFlow: StateFlow<List<ActiveTempSession>> = _activeSessionsFlow.asStateFlow()
@@ -91,38 +128,65 @@ class TempLaunchService : Service() {
         private val _remainingSeconds = MutableStateFlow(0)
         val remainingSeconds: StateFlow<Int> = _remainingSeconds.asStateFlow()
 
+        @VisibleForTesting
+        internal fun setActiveSessionsForTesting(sessions: List<ActiveTempSession>) {
+            val sorted = sessions.sortedBy { it.remainingSeconds }
+            _activeSessionsFlow.value = sorted
+            val primary = sorted.firstOrNull()
+            _activeTempPackage.value = primary?.packageName
+            _remainingSeconds.value = primary?.remainingSeconds ?: 0
+        }
+
         fun startService(
             context: Context,
             packageName: String,
             timeoutMinutes: Int,
             autoFreezeRecent: Boolean,
-            showNotification: Boolean = true
+            showNotification: Boolean = true,
+            alreadyLaunched: Boolean = false
         ) {
+            if (!PackageValidator.isValidInstalledPackage(context, packageName) ||
+                PackageValidator.isCriticalPackage(packageName)
+            ) {
+                Log.w(TAG, "Blocked TempLaunchService start for invalid/critical package: $packageName")
+                return
+            }
             val intent = Intent(context, TempLaunchService::class.java).apply {
                 action = ACTION_START_TEMP_LAUNCH
                 putExtra(EXTRA_PKG_NAME, packageName)
                 putExtra(EXTRA_TIMEOUT_MINS, timeoutMinutes)
                 putExtra(EXTRA_AUTO_FREEZE_RECENT, autoFreezeRecent)
                 putExtra(EXTRA_SHOW_NOTIFICATION, showNotification)
+                putExtra(EXTRA_ALREADY_LAUNCHED, alreadyLaunched)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Cannot start TempLaunchService from current state: ${e.message}")
             }
         }
 
         fun freezeNow(context: Context, packageName: String? = null) {
+            if (!isRunning) return
             val intent = Intent(context, TempLaunchService::class.java).apply {
                 action = if (packageName != null) ACTION_FREEZE_NOW else ACTION_FREEZE_ALL
                 if (packageName != null) {
                     putExtra(EXTRA_PKG_NAME, packageName)
                 }
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Cannot deliver freezeNow to background service: ${e.message}")
+            }
         }
 
         fun extendTime(context: Context, packageName: String? = null, minutes: Int = 5) {
+            if (!isRunning) return
             val intent = Intent(context, TempLaunchService::class.java).apply {
                 action = ACTION_EXTEND_TIME
                 if (packageName != null) {
@@ -130,39 +194,72 @@ class TempLaunchService : Service() {
                 }
                 putExtra(EXTRA_EXTEND_MINS, minutes)
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Cannot deliver extendTime to background service: ${e.message}")
+            }
         }
 
         fun keepActive(context: Context, packageName: String) {
+            if (!isRunning) return
             val intent = Intent(context, TempLaunchService::class.java).apply {
                 action = ACTION_KEEP_ACTIVE
                 putExtra(EXTRA_PKG_NAME, packageName)
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Cannot deliver keepActive to background service: ${e.message}")
+            }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: return START_NOT_STICKY
+        val action = intent?.action
+        if (action == null) {
+            if (activeSessions.isEmpty()) {
+                stopForegroundSafely()
+            } else {
+                startForegroundWithSummary()
+            }
+            return START_NOT_STICKY
+        }
 
         when (action) {
             ACTION_START_TEMP_LAUNCH -> {
-                val pkg = intent.getStringExtra(EXTRA_PKG_NAME) ?: return START_NOT_STICKY
+                val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
+                if (pkg.isNullOrBlank() ||
+                    !PackageValidator.isValidInstalledPackage(applicationContext, pkg) ||
+                    PackageValidator.isCriticalPackage(pkg)
+                ) {
+                    Log.w(TAG, "Ignoring ACTION_START_TEMP_LAUNCH with missing/invalid/critical package: $pkg")
+                    if (activeSessions.isEmpty()) {
+                        stopForegroundSafely()
+                    } else {
+                        startForegroundWithSummary()
+                    }
+                    return START_NOT_STICKY
+                }
                 val timeoutMins = intent.getIntExtra(EXTRA_TIMEOUT_MINS, 5)
+                val alreadyLaunched = intent.getBooleanExtra(EXTRA_ALREADY_LAUNCHED, false)
                 autoFreezeOnRecentClear = intent.getBooleanExtra(EXTRA_AUTO_FREEZE_RECENT, true)
                 showPersistentNotification = intent.getBooleanExtra(EXTRA_SHOW_NOTIFICATION, true)
-                startSessionForPackage(pkg, timeoutMins)
+                startSessionForPackage(pkg, timeoutMins, alreadyLaunched)
             }
 
             ACTION_FREEZE_NOW -> {
                 val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
                 if (pkg != null) {
-                    freezeSession(pkg, reason = "USER_FREEZE_ACTION")
+                    if (PackageValidator.isValidPackageName(pkg)) {
+                        freezeSession(pkg, reason = "USER_FREEZE_ACTION")
+                    }
                 } else {
                     freezeAllSessions()
                 }
@@ -176,7 +273,9 @@ class TempLaunchService : Service() {
                 val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
                 val extendMins = intent.getIntExtra(EXTRA_EXTEND_MINS, 5)
                 if (pkg != null) {
-                    extendSession(pkg, extendMins)
+                    if (PackageValidator.isValidPackageName(pkg)) {
+                        extendSession(pkg, extendMins)
+                    }
                 } else {
                     activeSessions.keys.forEach { extendSession(it, extendMins) }
                 }
@@ -184,27 +283,49 @@ class TempLaunchService : Service() {
 
             ACTION_KEEP_ACTIVE -> {
                 val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
-                if (pkg != null) {
+                if (pkg != null && PackageValidator.isValidPackageName(pkg)) {
                     keepSessionActive(pkg)
                 }
             }
 
-            ACTION_NOTIFICATION_DISMISSED -> {
-                val pkg = intent.getStringExtra(EXTRA_PKG_NAME)
-                if (pkg != null) {
-                    freezeSession(pkg, reason = "NOTIFICATION_SWIPED")
+            else -> {
+                if (activeSessions.isEmpty()) {
+                    stopForegroundSafely()
                 }
-            }
-
-            ACTION_NOTIFICATION_DISMISSED_ALL -> {
-                freezeAllSessions()
             }
         }
 
         return START_NOT_STICKY
     }
 
-    private fun startSessionForPackage(pkg: String, timeoutMinutes: Int) {
+    private fun startForegroundWithSummary() {
+        val summaryNotification = buildSummaryNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID_SUMMARY, summaryNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIF_ID_SUMMARY, summaryNotification)
+        }
+    }
+
+    private fun stopForegroundSafely() {
+        val minimalNotification = buildMinimalFallbackNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID_SUMMARY, minimalNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIF_ID_SUMMARY, minimalNotification)
+        }
+        isRunning = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.cancel(NOTIF_ID_SUMMARY)
+        stopSelf()
+    }
+
+    private fun startSessionForPackage(
+        pkg: String,
+        timeoutMinutes: Int,
+        alreadyLaunched: Boolean = false
+    ) {
         val appName = try {
             val appInfo = packageManager.getApplicationInfo(pkg, 0)
             packageManager.getApplicationLabel(appInfo).toString()
@@ -212,7 +333,7 @@ class TempLaunchService : Service() {
             pkg
         }
 
-        val notifId = NOTIF_ID_BASE + (pkg.hashCode() and 0xFFFF)
+        val notifId = activeSessions[pkg]?.notificationId ?: nextNotificationId.getAndIncrement()
         // Support timeout range up to 720 minutes (12 hours)
         val safeMinutes = timeoutMinutes.coerceIn(1, 720)
         val totalSecs = safeMinutes * 60
@@ -246,19 +367,28 @@ class TempLaunchService : Service() {
         }
 
         serviceScope.launch {
-            // Unfreeze target app via Shizuku
-            try {
-                ShizukuManager.unfreezeApp(pkg)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to unfreeze $pkg", e)
-            }
+            if (!alreadyLaunched) {
+                // Unfreeze target app via Shizuku and sync Room state
+                try {
+                    val unfreezeRes = ShizukuManager.unfreezeApp(pkg)
+                    if (unfreezeRes.success) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                OpenAppApplication.database(applicationContext).appDao().updateFreezeState(pkg, false)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to unfreeze $pkg", e)
+                }
 
-            // Launch target app intent
-            val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            }
-            if (launchIntent != null) {
-                startActivity(launchIntent)
+                // Launch target app intent once
+                val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                }
+                if (launchIntent != null) {
+                    startActivity(launchIntent)
+                }
             }
 
             // Dedicated sleep/timeout countdown job for this package
@@ -298,9 +428,11 @@ class TempLaunchService : Service() {
             while (activeSessions.isNotEmpty()) {
                 delay(1000L)
                 val now = SystemClock.elapsedRealtime()
-                for ((pkg, s) in activeSessions) {
-                    val rem = ((s.expireAtElapsedMs - now) / 1000L).toInt().coerceAtLeast(0)
-                    activeSessions[pkg] = s.copy(remainingSeconds = rem)
+                for (pkg in activeSessions.keys) {
+                    activeSessions.computeIfPresent(pkg) { _, current ->
+                        val rem = ((current.expireAtElapsedMs - now) / 1000L).toInt().coerceAtLeast(0)
+                        current.copy(remainingSeconds = rem)
+                    }
                 }
                 publishStateFlows()
             }
@@ -317,21 +449,28 @@ class TempLaunchService : Service() {
         if (recentsMonitorJob?.isActive == true) return
 
         recentsMonitorJob = serviceScope.launch(Dispatchers.IO) {
+            val powerManager = getSystemService(PowerManager::class.java)
             while (activeSessions.isNotEmpty()) {
-                delay(2500L)
+                if (powerManager != null && !powerManager.isInteractive) {
+                    delay(5000L)
+                    continue
+                }
+                delay(4000L)
                 if (!autoFreezeOnRecentClear || activeSessions.isEmpty()) continue
+                if (powerManager != null && !powerManager.isInteractive) continue
 
                 try {
                     val recentsDump = ShizukuManager.readRecentsDump()
                     if (recentsDump.isBlank()) continue
 
-                    val visiblePackages = RECENT_PKG_REGEX.findAll(recentsDump)
-                        .map { it.groupValues[1] }
-                        .toSet()
+                    val visiblePackages = parseRecentsVisiblePackages(
+                        recentsDump = recentsDump,
+                        trackedPackages = activeSessions.keys.toSet()
+                    )
 
                     val toFreeze = mutableListOf<String>()
 
-                    for ((pkg, _) in activeSessions) {
+                    for (pkg in activeSessions.keys) {
                         val tracker = recentsTrackers.getOrPut(pkg) { RecentsState() }
                         if (pkg in visiblePackages) {
                             tracker.seenInRecents = true
@@ -344,9 +483,13 @@ class TempLaunchService : Service() {
                         }
                     }
 
-                    for (pkg in toFreeze) {
-                        Log.d(TAG, "Package $pkg cleared from Recents. Auto-freezing.")
-                        freezeSession(pkg, reason = "RECENTS_CLEARED")
+                    if (toFreeze.isNotEmpty()) {
+                        withContext(Dispatchers.Main.immediate) {
+                            for (pkg in toFreeze) {
+                                Log.d(TAG, "Package $pkg cleared from Recents. Auto-freezing.")
+                                freezeSession(pkg, reason = "RECENTS_CLEARED")
+                            }
+                        }
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Error checking recents dump", t)
@@ -356,26 +499,25 @@ class TempLaunchService : Service() {
     }
 
     private fun extendSession(pkg: String, extendMinutes: Int) {
-        val existing = activeSessions[pkg] ?: return
         val extendMs = extendMinutes * 60_000L
-        val newExpireAt = existing.expireAtElapsedMs + extendMs
-        val newTotalSecs = existing.totalSeconds + (extendMinutes * 60)
         val now = SystemClock.elapsedRealtime()
-        val newRemSecs = ((newExpireAt - now) / 1000L).toInt().coerceAtLeast(0)
-
-        val updated = existing.copy(
-            remainingSeconds = newRemSecs,
-            totalSeconds = newTotalSecs,
-            expireAtElapsedMs = newExpireAt
-        )
-        activeSessions[pkg] = updated
+        val updated = activeSessions.computeIfPresent(pkg) { _, existing ->
+            val newExpireAt = existing.expireAtElapsedMs + extendMs
+            val newTotalSecs = existing.totalSeconds + (extendMinutes * 60)
+            val newRemSecs = ((newExpireAt - now) / 1000L).toInt().coerceAtLeast(0)
+            existing.copy(
+                remainingSeconds = newRemSecs,
+                totalSeconds = newTotalSecs,
+                expireAtElapsedMs = newExpireAt
+            )
+        } ?: return
         publishStateFlows()
 
         // Re-post notification with new Chronometer baseline
         if (showPersistentNotification) {
             postIndividualChronometerNotification(updated)
         }
-        launchCountdownJob(pkg, newExpireAt)
+        launchCountdownJob(pkg, updated.expireAtElapsedMs)
     }
 
     private fun keepSessionActive(pkg: String) {
@@ -388,6 +530,14 @@ class TempLaunchService : Service() {
         if (session != null) {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(session.notificationId)
+        }
+
+        if (PackageValidator.isValidPackageName(pkg)) {
+            serviceScope.launch(Dispatchers.IO) {
+                runCatching {
+                    OpenAppApplication.database(applicationContext).appDao().updateFreezeState(pkg, false)
+                }
+            }
         }
 
         checkIfEmptyAndStop()
@@ -404,21 +554,33 @@ class TempLaunchService : Service() {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(session.notificationId)
 
-            serviceScope.launch(Dispatchers.IO) {
-                try {
-                    ShizukuManager.freezeApp(pkg)
-                    // Record in Freeze History
-                    val db = AppDatabase.getInstance(applicationContext)
-                    db.freezeHistoryDao().insertHistory(
-                        FreezeHistoryEntity(
-                            packageName = pkg,
-                            appName = session.appName,
-                            action = "AUTO_FREEZE",
-                            timestamp = System.currentTimeMillis()
-                        )
-                    )
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to freeze $pkg", e)
+            if (!PackageValidator.isValidPackageName(pkg) || PackageValidator.isCriticalPackage(pkg)) {
+                Log.w(TAG, "Blocked freezing invalid/critical package in TempLaunchService: $pkg")
+            } else {
+                serviceScope.launch(Dispatchers.IO) {
+                    try {
+                        if (FloatingFastConfig.get(applicationContext).optimizationProfile == "AGGRESSIVE") {
+                            ShizukuManager.forceStopApp(pkg)
+                        }
+                        val freezeRes = ShizukuManager.freezeApp(pkg)
+                        if (freezeRes.success) {
+                            Log.d(TAG, "Auto-froze $pkg ($reason)")
+                            val db = OpenAppApplication.database(applicationContext)
+                            db.appDao().updateFreezeState(pkg, true)
+                            db.freezeHistoryDao().insertHistory(
+                                FreezeHistoryEntity(
+                                    packageName = pkg,
+                                    appName = session.appName,
+                                    action = "AUTO_FREEZE",
+                                    timestamp = System.currentTimeMillis()
+                                )
+                            )
+                        } else {
+                            Log.w(TAG, "Skipped AUTO_FREEZE sync/history for $pkg ($reason): ${freezeRes.error}")
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to freeze $pkg", e)
+                    }
                 }
             }
         }
@@ -435,6 +597,7 @@ class TempLaunchService : Service() {
 
     private fun checkIfEmptyAndStop() {
         if (activeSessions.isEmpty()) {
+            isRunning = false
             _activeTempPackage.value = null
             _remainingSeconds.value = 0
             uiTickerJob?.cancel()
@@ -461,13 +624,10 @@ class TempLaunchService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (autoFreezeOnRecentClear && activeSessions.isNotEmpty()) {
-            Log.d(TAG, "Open App task removed. Auto-freezing active sessions.")
-            freezeAllSessions()
-        }
     }
 
     override fun onDestroy() {
+        isRunning = false
         super.onDestroy()
         sessionJobs.values.forEach { it.cancel() }
         sessionJobs.clear()
@@ -497,23 +657,26 @@ class TempLaunchService : Service() {
         val countText = if (count == 1) "1 app currently active" else "$count apps currently active"
 
         val mainIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingMainIntent = PendingIntent.getActivity(
-            this, 0, mainIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            this, NOTIF_ID_SUMMARY, mainIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val freezeAllIntent = Intent(this, TempLaunchService::class.java).apply {
             action = ACTION_FREEZE_ALL
+            data = Uri.parse("openapp://summary/$ACTION_FREEZE_ALL")
         }
         val pendingFreezeAll = PendingIntent.getService(
-            this, 99, freezeAllIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            this, 0, freezeAllIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Temporary Auto-Freeze Mode")
             .setContentText(countText)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_openapp)
             .setOngoing(true)
             .setGroup(GROUP_KEY_TEMP_LAUNCH)
             .setGroupSummary(true)
@@ -523,48 +686,69 @@ class TempLaunchService : Service() {
             .build()
     }
 
+    private fun buildMinimalFallbackNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Open App")
+            .setContentText("Checking temporary session")
+            .setSmallIcon(R.drawable.ic_stat_openapp)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
     /**
      * Posts native Android Chronometer notification once per session.
      * System UI handles countdown ticking with ZERO IPC overhead!
-     * Ongoing prevents accidental dismissals.
+     * Uses distinct Intent data URIs per (package, action) so requestCode=0 PendingIntents never collide.
      */
     private fun postIndividualChronometerNotification(session: ActiveTempSession) {
         val remainMs = (session.expireAtElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        val remainMins = ((remainMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+        val encodedPkg = Uri.encode(session.packageName)
 
-        val mainIntent = Intent(this, MainActivity::class.java)
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                identifier = "session_${session.packageName}_main"
+            }
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
         val pendingMainIntent = PendingIntent.getActivity(
             this, session.notificationId, mainIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val freezeIntent = Intent(this, TempLaunchService::class.java).apply {
             action = ACTION_FREEZE_NOW
+            data = Uri.parse("openapp://session/$encodedPkg/$ACTION_FREEZE_NOW")
             putExtra(EXTRA_PKG_NAME, session.packageName)
         }
         val pendingFreezeIntent = PendingIntent.getService(
-            this, session.notificationId + 1, freezeIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            this, 0, freezeIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val extendIntent = Intent(this, TempLaunchService::class.java).apply {
             action = ACTION_EXTEND_TIME
+            data = Uri.parse("openapp://session/$encodedPkg/$ACTION_EXTEND_TIME")
             putExtra(EXTRA_PKG_NAME, session.packageName)
             putExtra(EXTRA_EXTEND_MINS, 5)
         }
         val pendingExtendIntent = PendingIntent.getService(
-            this, session.notificationId + 2, extendIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            this, 0, extendIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val keepIntent = Intent(this, TempLaunchService::class.java).apply {
             action = ACTION_KEEP_ACTIVE
+            data = Uri.parse("openapp://session/$encodedPkg/$ACTION_KEEP_ACTIVE")
             putExtra(EXTRA_PKG_NAME, session.packageName)
         }
         val pendingKeepIntent = PendingIntent.getService(
-            this, session.notificationId + 3, keepIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            this, 0, keepIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(session.appName)
             .setContentText("Auto-freeze countdown active")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_openapp)
             .setOngoing(true) // Ongoing prevents accidental swipe-to-freeze
             .setWhen(System.currentTimeMillis() + remainMs)
             .setShowWhen(true)
@@ -577,16 +761,23 @@ class TempLaunchService : Service() {
             .addAction(android.R.drawable.ic_menu_save, "Keep Active", pendingKeepIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
-        // Android 16 Live Updates opt-in
+        // Android 16 Live Updates opt-in with short critical text chip & promotability validation
         if (Build.VERSION.SDK_INT >= 36) {
-            val nmCompat = NotificationManagerCompat.from(this)
-            if (nmCompat.canPostPromotedNotifications()) {
-                builder.setRequestPromotedOngoing(true)
+            builder.setShortCriticalText("${remainMins}m")
+            builder.setRequestPromotedOngoing(true)
+        }
+
+        val notification = builder.build()
+        if (Build.VERSION.SDK_INT >= 36) {
+            val canPromote = NotificationManagerCompat.from(this).canPostPromotedNotifications()
+            val hasPromotable = notification.hasPromotableCharacteristics()
+            if (canPromote && !hasPromotable) {
+                Log.w(TAG, "Live Update notification for ${session.packageName} lacks promotable characteristics")
             }
         }
 
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.notify(session.notificationId, builder.build())
+        notificationManager.notify(session.notificationId, notification)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

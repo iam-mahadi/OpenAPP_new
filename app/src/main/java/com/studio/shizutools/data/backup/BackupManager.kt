@@ -3,12 +3,13 @@ package com.studio.shizutools.data.backup
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import com.studio.shizutools.data.db.AppDatabase
+import androidx.room.withTransaction
+import com.studio.shizutools.OpenAppApplication
 import com.studio.shizutools.data.db.FreezeHistoryEntity
 import com.studio.shizutools.data.db.PinnedAppEntity
-import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.preferences.UserSettings
 import com.studio.shizutools.data.repository.AppInfo
+import com.studio.shizutools.util.PackageValidator
 import com.studio.shizutools.util.PinnedSnapshotCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -16,11 +17,20 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 object BackupManager {
 
     private const val BACKUP_FILE_NAME = "openapp_backup_snapshot.json"
+    private const val BACKUP_TEMP_FILE_NAME = "openapp_backup_snapshot.json.tmp"
+    private const val MAX_BACKUP_BYTES = 2 * 1024 * 1024 // 2 MB safety limit
     private const val TAG = "BackupManager"
+
+    private data class RestoredPayload(
+        val settings: UserSettings,
+        val pinnedEntities: List<PinnedAppEntity>,
+        val historyEntities: List<FreezeHistoryEntity>
+    )
 
     data class BackupSummary(
         val timestamp: Long,
@@ -49,11 +59,11 @@ object BackupManager {
      */
     suspend fun createSnapshotBackup(context: Context): Result<BackupSummary> = withContext(Dispatchers.IO) {
         try {
-            val db = AppDatabase.getInstance(context.applicationContext)
-            val prefRepo = UserPreferencesRepository(context.applicationContext)
+            val db = OpenAppApplication.database(context)
+            val prefRepo = OpenAppApplication.preferencesRepository(context)
             val settings = prefRepo.userSettingsFlow.first()
             val pinnedList = db.pinnedAppDao().getAllPinnedApps().first()
-            val historyList = db.freezeHistoryDao().getRecentHistory().first()
+            val historyList = db.freezeHistoryDao().getAllHistorySync()
 
             val json = JSONObject().apply {
                 put("version", 3)
@@ -66,9 +76,6 @@ object BackupManager {
                     put("showPersistentNotification", settings.showPersistentNotification)
                     put("themeMode", settings.themeMode)
                     put("optimizationProfile", settings.optimizationProfile)
-                    val adbArray = JSONArray()
-                    settings.customAdbCommands.forEach { adbArray.put(it) }
-                    put("customAdbCommands", adbArray)
 
                     // Floating window customization
                     put("floatingThemePreset", settings.floatingThemePreset)
@@ -115,7 +122,17 @@ object BackupManager {
             }
 
             val file = File(context.filesDir, BACKUP_FILE_NAME)
-            file.writeText(json.toString(2))
+            val tempFile = File(context.filesDir, BACKUP_TEMP_FILE_NAME)
+            tempFile.writeText(json.toString(2))
+            if (!tempFile.renameTo(file)) {
+                if (file.exists()) {
+                    file.delete()
+                }
+                if (!tempFile.renameTo(file)) {
+                    tempFile.delete()
+                    throw IOException("Failed to atomically replace backup snapshot file")
+                }
+            }
 
             val summary = BackupSummary(
                 timestamp = json.getLong("timestamp"),
@@ -183,6 +200,10 @@ object BackupManager {
                 file.readText()
             }
 
+            if (content.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
+                throw IllegalArgumentException("Backup exceeds 2 MB safety limit")
+            }
+
             val json = JSONObject(content)
             val settingsJson = json.optJSONObject("settings")
             val pinnedArray = json.optJSONArray("pinnedApps")
@@ -241,96 +262,138 @@ object BackupManager {
     }
 
     /**
-     * Restores settings, pinned apps, and history atomically from raw JSON content.
+     * Parses and validates the entire JSON payload before any database or DataStore mutation occurs.
      */
-    suspend fun restoreFromJson(context: Context, jsonString: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val json = JSONObject(jsonString)
-            val db = AppDatabase.getInstance(context.applicationContext)
-            val prefRepo = UserPreferencesRepository(context.applicationContext)
+    private fun parseAndValidatePayload(
+        jsonString: String,
+        currentSettings: UserSettings
+    ): RestoredPayload {
+        if (jsonString.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
+            throw IllegalArgumentException("Backup payload exceeds maximum allowed size of 2 MB")
+        }
 
-            // 1. Atomic restore of all preferences and custom commands
-            val settingsJson = json.optJSONObject("settings")
-            val currentSettings = prefRepo.userSettingsFlow.first()
-            val restoredSettings = if (settingsJson != null) {
-                val adbList = mutableListOf<String>()
-                settingsJson.optJSONArray("customAdbCommands")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        adbList.add(arr.getString(i))
-                    }
+        val json = JSONObject(jsonString)
+
+        val settingsJson = json.optJSONObject("settings")
+        val restoredSettings = if (settingsJson != null) {
+            currentSettings.copy(
+                timeoutMinutes = settingsJson.optInt("timeoutMinutes", currentSettings.timeoutMinutes).coerceIn(1, 720),
+                autoDisableOnRecentClear = settingsJson.optBoolean("autoDisableOnRecentClear", currentSettings.autoDisableOnRecentClear),
+                showPersistentNotification = settingsJson.optBoolean("showPersistentNotification", currentSettings.showPersistentNotification),
+                themeMode = settingsJson.optString("themeMode", currentSettings.themeMode),
+                optimizationProfile = settingsJson.optString("optimizationProfile", currentSettings.optimizationProfile),
+                floatingThemePreset = settingsJson.optString("floatingThemePreset", currentSettings.floatingThemePreset),
+                floatingUseDynamicWallpaperColor = settingsJson.optBoolean("floatingUseDynamicWallpaperColor", currentSettings.floatingUseDynamicWallpaperColor),
+                floatingCustomBgColor = settingsJson.optLong("floatingCustomBgColor", currentSettings.floatingCustomBgColor),
+                floatingBgOpacity = settingsJson.optDouble("floatingBgOpacity", currentSettings.floatingBgOpacity.toDouble()).toFloat(),
+                floatingScrimDim = settingsJson.optDouble("floatingScrimDim", currentSettings.floatingScrimDim.toDouble()).toFloat(),
+                floatingWindowWidthDp = settingsJson.optInt("floatingWindowWidthDp", currentSettings.floatingWindowWidthDp),
+                floatingMaxHeightDp = settingsJson.optInt("floatingMaxHeightDp", currentSettings.floatingMaxHeightDp),
+                floatingIconScaleDp = settingsJson.optInt("floatingIconScaleDp", currentSettings.floatingIconScaleDp),
+                floatingGridColumns = settingsJson.optInt("floatingGridColumns", currentSettings.floatingGridColumns),
+                floatingHeaderTitle = settingsJson.optString("floatingHeaderTitle", currentSettings.floatingHeaderTitle),
+                floatingShowSubtitle = settingsJson.optBoolean("floatingShowSubtitle", currentSettings.floatingShowSubtitle),
+                floatingSubtitleText = settingsJson.optString("floatingSubtitleText", currentSettings.floatingSubtitleText),
+                floatingHeaderLayout = settingsJson.optString("floatingHeaderLayout", currentSettings.floatingHeaderLayout),
+                floatingCardPaddingDp = settingsJson.optInt("floatingCardPaddingDp", currentSettings.floatingCardPaddingDp)
+            )
+        } else {
+            currentSettings
+        }
+
+        val pinnedEntities = mutableListOf<PinnedAppEntity>()
+        val seenPinnedPkgs = HashSet<String>()
+        json.optJSONArray("pinnedApps")?.let { pinnedArray ->
+            for (i in 0 until pinnedArray.length()) {
+                val item = pinnedArray.getJSONObject(i)
+                val pkg = item.getString("packageName")
+                if (!PackageValidator.isValidPackageName(pkg)) {
+                    throw IllegalArgumentException("Invalid package name in pinnedApps: $pkg")
                 }
-                currentSettings.copy(
-                    timeoutMinutes = settingsJson.optInt("timeoutMinutes", currentSettings.timeoutMinutes),
-                    autoDisableOnRecentClear = settingsJson.optBoolean("autoDisableOnRecentClear", currentSettings.autoDisableOnRecentClear),
-                    showPersistentNotification = settingsJson.optBoolean("showPersistentNotification", currentSettings.showPersistentNotification),
-                    themeMode = settingsJson.optString("themeMode", currentSettings.themeMode),
-                    optimizationProfile = settingsJson.optString("optimizationProfile", currentSettings.optimizationProfile),
-                    customAdbCommands = if (settingsJson.has("customAdbCommands")) adbList else currentSettings.customAdbCommands,
-                    floatingThemePreset = settingsJson.optString("floatingThemePreset", currentSettings.floatingThemePreset),
-                    floatingUseDynamicWallpaperColor = settingsJson.optBoolean("floatingUseDynamicWallpaperColor", currentSettings.floatingUseDynamicWallpaperColor),
-                    floatingCustomBgColor = settingsJson.optLong("floatingCustomBgColor", currentSettings.floatingCustomBgColor),
-                    floatingBgOpacity = settingsJson.optDouble("floatingBgOpacity", currentSettings.floatingBgOpacity.toDouble()).toFloat(),
-                    floatingScrimDim = settingsJson.optDouble("floatingScrimDim", currentSettings.floatingScrimDim.toDouble()).toFloat(),
-                    floatingWindowWidthDp = settingsJson.optInt("floatingWindowWidthDp", currentSettings.floatingWindowWidthDp),
-                    floatingMaxHeightDp = settingsJson.optInt("floatingMaxHeightDp", currentSettings.floatingMaxHeightDp),
-                    floatingIconScaleDp = settingsJson.optInt("floatingIconScaleDp", currentSettings.floatingIconScaleDp),
-                    floatingGridColumns = settingsJson.optInt("floatingGridColumns", currentSettings.floatingGridColumns),
-                    floatingHeaderTitle = settingsJson.optString("floatingHeaderTitle", currentSettings.floatingHeaderTitle),
-                    floatingShowSubtitle = settingsJson.optBoolean("floatingShowSubtitle", currentSettings.floatingShowSubtitle),
-                    floatingSubtitleText = settingsJson.optString("floatingSubtitleText", currentSettings.floatingSubtitleText),
-                    floatingHeaderLayout = settingsJson.optString("floatingHeaderLayout", currentSettings.floatingHeaderLayout),
-                    floatingCardPaddingDp = settingsJson.optInt("floatingCardPaddingDp", currentSettings.floatingCardPaddingDp)
-                )
-            } else currentSettings
-
-            prefRepo.restoreAll(restoredSettings)
-
-            // 2. Restore pinned apps
-            var restoredPinned = 0
-            json.optJSONArray("pinnedApps")?.let { pinnedArray ->
-                val pinnedEntities = mutableListOf<PinnedAppEntity>()
-                for (i in 0 until pinnedArray.length()) {
-                    val item = pinnedArray.getJSONObject(i)
-                    val pkg = item.getString("packageName")
+                if (seenPinnedPkgs.add(pkg)) {
                     val pinnedAt = item.optLong("pinnedAt", System.currentTimeMillis())
                     val order = item.optInt("displayOrder", i)
                     pinnedEntities.add(PinnedAppEntity(packageName = pkg, pinnedAt = pinnedAt, displayOrder = order))
-                    db.appDao().updatePinState(pkg, true)
                 }
-                if (pinnedEntities.isNotEmpty()) {
-                    db.pinnedAppDao().insertAllPinned(pinnedEntities)
-                    restoredPinned = pinnedEntities.size
+            }
+        }
+
+        val historyEntities = mutableListOf<FreezeHistoryEntity>()
+        val seenHistoryKeys = HashSet<Triple<String, Long, String>>()
+        json.optJSONArray("freezeHistory")?.let { historyArray ->
+            for (i in 0 until historyArray.length()) {
+                val item = historyArray.getJSONObject(i)
+                val pkg = item.getString("packageName")
+                val appName = item.getString("appName")
+                val ts = item.optLong("timestamp", System.currentTimeMillis())
+                val act = item.optString("action", "FREEZE")
+                if (!PackageValidator.isValidPackageName(pkg)) {
+                    throw IllegalArgumentException("Invalid package name in freezeHistory: $pkg")
+                }
+                val key = Triple(pkg, ts, act)
+                if (seenHistoryKeys.add(key)) {
+                    historyEntities.add(
+                        FreezeHistoryEntity(
+                            packageName = pkg,
+                            appName = appName,
+                            timestamp = ts,
+                            action = act
+                        )
+                    )
+                }
+            }
+        }
+
+        return RestoredPayload(
+            settings = restoredSettings,
+            pinnedEntities = pinnedEntities,
+            historyEntities = historyEntities
+        )
+    }
+
+    /**
+     * Restores settings, pinned apps, and history atomically from raw JSON content.
+     * Step 1: Parse and validate the full JSON payload in memory before mutating state.
+     * Step 2: Execute all Room DB mutations inside db.withTransaction.
+     * Step 3: Commit DataStore preferences and refresh in-memory cache only after DB transaction succeeds.
+     */
+    suspend fun restoreFromJson(context: Context, jsonString: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val db = OpenAppApplication.database(context)
+            val prefRepo = OpenAppApplication.preferencesRepository(context)
+            val currentSettings = prefRepo.userSettingsFlow.first()
+
+            // 1. Pre-parse & validate full payload BEFORE any DB or DataStore mutation
+            val payload = parseAndValidatePayload(jsonString, currentSettings)
+
+            // 2. Atomic Room transaction: clear stale pins, insert restored pins, deduplicate & insert full history
+            var restoredHistoryCount = 0
+            db.withTransaction {
+                db.pinnedAppDao().clearAllPinned()
+                db.appDao().clearAllPinStates()
+
+                if (payload.pinnedEntities.isNotEmpty()) {
+                    db.pinnedAppDao().insertAllPinned(payload.pinnedEntities)
+                    payload.pinnedEntities.forEach { pinned ->
+                        db.appDao().updatePinState(pinned.packageName, true)
+                    }
+                }
+
+                if (payload.historyEntities.isNotEmpty()) {
+                    val existingKeys = db.freezeHistoryDao().getAllHistorySync()
+                        .mapTo(HashSet()) { Triple(it.packageName, it.timestamp, it.action) }
+                    val toInsert = payload.historyEntities.filter {
+                        Triple(it.packageName, it.timestamp, it.action) !in existingKeys
+                    }
+                    if (toInsert.isNotEmpty()) {
+                        db.freezeHistoryDao().insertAllHistory(toInsert)
+                        restoredHistoryCount = toInsert.size
+                    }
                 }
             }
 
-            // 3. Restore freeze history (deduplicated against existing records)
-            var restoredHistory = 0
-            json.optJSONArray("freezeHistory")?.let { historyArray ->
-                val existingKeys = db.freezeHistoryDao().getRecentHistory().first()
-                    .map { Triple(it.packageName, it.timestamp, it.action) }
-                    .toSet()
-                val historyEntities = mutableListOf<FreezeHistoryEntity>()
-                for (i in 0 until historyArray.length()) {
-                    val item = historyArray.getJSONObject(i)
-                    val pkg = item.getString("packageName")
-                    val ts = item.optLong("timestamp", System.currentTimeMillis())
-                    val act = item.optString("action", "FREEZE")
-                    if (Triple(pkg, ts, act) !in existingKeys) {
-                        historyEntities.add(
-                            FreezeHistoryEntity(
-                                packageName = pkg,
-                                appName = item.getString("appName"),
-                                timestamp = ts,
-                                action = act
-                            )
-                        )
-                    }
-                }
-                if (historyEntities.isNotEmpty()) {
-                    db.freezeHistoryDao().insertAllHistory(historyEntities)
-                    restoredHistory = historyEntities.size
-                }
-            }
+            // 3. Commit DataStore preferences ONLY AFTER Room transaction succeeds
+            prefRepo.restoreAll(payload.settings)
 
             // 4. Update in-memory PinnedSnapshotCache
             val pm = context.packageManager
@@ -346,7 +409,6 @@ object BackupManager {
                 AppInfo(
                     packageName = pkg,
                     appName = appName,
-                    icon = null,
                     isFrozen = entity?.isFrozen ?: false,
                     isPinned = true,
                     isSystemApp = entity?.isSystemApp ?: false,
@@ -355,7 +417,9 @@ object BackupManager {
             }
             PinnedSnapshotCache.update(refreshedPinned)
 
-            Result.success("Restored successfully: $restoredPinned pinned apps, $restoredHistory logs, custom commands & preferences.")
+            Result.success(
+                "Restored successfully: ${payload.pinnedEntities.size} pinned apps, $restoredHistoryCount logs & preferences."
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error restoring from JSON", e)
             Result.failure(e)
@@ -367,7 +431,10 @@ object BackupManager {
      */
     suspend fun exportToUri(context: Context, uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val json = getBackupJsonString(context) ?: throw IllegalStateException("No backup found to export")
+            val json = getBackupJsonString(context) ?: run {
+                createSnapshotBackup(context).getOrThrow()
+                getBackupJsonString(context)
+            } ?: throw IllegalStateException("No backup found to export")
             context.contentResolver.openOutputStream(uri)?.use { os ->
                 os.write(json.toByteArray(Charsets.UTF_8))
             } ?: throw IllegalStateException("Could not open destination file")
@@ -378,12 +445,24 @@ object BackupManager {
     }
 
     /**
-     * Imports backup JSON from a user-selected SAF Document Uri.
+     * Imports backup JSON from a user-selected SAF Document Uri (bounded to 2 MB).
      */
     suspend fun importFromUri(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         try {
             val json = context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                inputStream.bufferedReader().use { it.readText() }
+                val buffer = ByteArray(4096)
+                val out = java.io.ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > MAX_BACKUP_BYTES) {
+                        throw IllegalArgumentException("Backup file exceeds maximum allowed size of 2 MB")
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
             } ?: throw IllegalStateException("Could not read from file")
             restoreFromJson(context, json)
         } catch (e: Exception) {

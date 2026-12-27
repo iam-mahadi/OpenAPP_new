@@ -4,7 +4,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "app_entities")
+@Entity(
+    tableName = "app_entities",
+    indices = [Index(value = ["isPinned", "appName"])]
+)
 data class AppEntity(
     @PrimaryKey val packageName: String,
     val appName: String,
@@ -25,11 +28,17 @@ data class PinnedAppEntity(
     val displayOrder: Int = 0
 )
 
-@Entity(tableName = "freeze_history")
+@Entity(
+    tableName = "freeze_history",
+    indices = [
+        Index(value = ["timestamp"]),
+        Index(value = ["action"])
+    ]
+)
 data class FreezeHistoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val packageName: String,
     val appName: String,
-    val action: String, // "FREEZE", "UNFREEZE", "TEMP_LAUNCH"
+    val action: String, // "FREEZE", "UNFREEZE", "TEMP_LAUNCH", "AUTO_FREEZE"
     val timestamp: Long = System.currentTimeMillis()
 )

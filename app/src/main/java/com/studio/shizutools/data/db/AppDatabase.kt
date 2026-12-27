@@ -29,6 +29,9 @@ interface AppDao {
     @Query("SELECT * FROM app_entities WHERE packageName = :packageName LIMIT 1")
     suspend fun getAppByPackageName(packageName: String): AppEntity?
 
+    @Query("SELECT * FROM app_entities WHERE packageName IN (:pkgs)")
+    suspend fun getAppsByPackageNames(pkgs: List<String>): List<AppEntity>
+
     @Query("SELECT COUNT(*) FROM app_entities")
     suspend fun getAppCount(): Int
 
@@ -44,8 +47,14 @@ interface AppDao {
     @Query("UPDATE app_entities SET isPinned = :isPinned WHERE packageName = :packageName")
     suspend fun updatePinState(packageName: String, isPinned: Boolean)
 
+    @Query("UPDATE app_entities SET isPinned = 0")
+    suspend fun clearAllPinStates()
+
     @Query("DELETE FROM app_entities WHERE packageName NOT IN (:activePackageNames)")
     suspend fun deleteAppsNotIn(activePackageNames: List<String>)
+
+    @Query("DELETE FROM app_entities WHERE packageName IN (:packageNames)")
+    suspend fun deleteAppsByPackageNames(packageNames: List<String>)
 
     @Query("DELETE FROM app_entities")
     suspend fun clearAllApps()
@@ -74,6 +83,9 @@ interface PinnedAppDao {
     @Query("DELETE FROM pinned_apps WHERE packageName = :packageName")
     suspend fun deletePinned(packageName: String)
 
+    @Query("DELETE FROM pinned_apps WHERE packageName IN (:packageNames)")
+    suspend fun deletePinnedByPackageNames(packageNames: List<String>)
+
     @Query("DELETE FROM pinned_apps")
     suspend fun clearAllPinned()
 
@@ -90,7 +102,10 @@ interface FreezeHistoryDao {
     @Query("SELECT * FROM freeze_history ORDER BY timestamp DESC LIMIT 50")
     fun getRecentHistory(): Flow<List<FreezeHistoryEntity>>
 
-    @Query("SELECT COUNT(*) FROM freeze_history WHERE action = 'FREEZE'")
+    @Query("SELECT * FROM freeze_history ORDER BY timestamp DESC")
+    suspend fun getAllHistorySync(): List<FreezeHistoryEntity>
+
+    @Query("SELECT COUNT(*) FROM freeze_history WHERE action IN ('FREEZE', 'AUTO_FREEZE')")
     fun getTotalFreezeCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -103,16 +118,56 @@ interface FreezeHistoryDao {
     suspend fun clearHistory()
 }
 
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `pinned_apps` (
+                `packageName` TEXT NOT NULL,
+                `pinnedAt` INTEGER NOT NULL,
+                `displayOrder` INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(`packageName`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `freeze_history` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `packageName` TEXT NOT NULL,
+                `appName` TEXT NOT NULL,
+                `action` TEXT NOT NULL,
+                `timestamp` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+}
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pinned_apps_displayOrder` ON `pinned_apps` (`displayOrder`)")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("CREATE INDEX IF NOT EXISTS index_pinned_apps_displayOrder ON pinned_apps(displayOrder)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pinned_apps_displayOrder` ON `pinned_apps` (`displayOrder`)")
+    }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_app_entities_isPinned_appName` ON `app_entities` (`isPinned`, `appName`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_freeze_history_timestamp` ON `freeze_history` (`timestamp`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_freeze_history_action` ON `freeze_history` (`action`)")
     }
 }
 
 @Database(
     entities = [AppEntity::class, PinnedAppEntity::class, FreezeHistoryEntity::class],
-    version = 4,
-    exportSchema = false
+    version = 5,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun appDao(): AppDao
@@ -130,9 +185,9 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "shizutools.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
-                    .fallbackToDestructiveMigrationOnDowngrade()
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
+                    .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -17,7 +17,9 @@ data class FloatingFastSnapshot(
     val headerLayout: String = "STANDARD",
     val cardPaddingDp: Int = 16,
     val useDynamicColor: Boolean = true,
-    val customBgColor: Long = 0xFFF1F5F9
+    val customBgColor: Long = 0xFFF1F5F9,
+    val themeMode: String = "SYSTEM",
+    val optimizationProfile: String = "BALANCED"
 )
 
 /**
@@ -62,6 +64,8 @@ object FloatingFastConfig {
             .putInt("pad", snap.cardPaddingDp)
             .putBoolean("dyn", snap.useDynamicColor)
             .putLong("bg", snap.customBgColor)
+            .putString("themeMode", snap.themeMode)
+            .putString("optProfile", snap.optimizationProfile)
             .apply()
     }
 
@@ -79,6 +83,8 @@ object FloatingFastConfig {
         headerLayout = p.getString("layout", "STANDARD") ?: "STANDARD",
         cardPaddingDp = p.getInt("pad", 16).coerceIn(10, 24),
         useDynamicColor = p.getBoolean("dyn", true),
-        customBgColor = p.getLong("bg", 0xFFF1F5F9)
+        customBgColor = p.getLong("bg", 0xFFF1F5F9),
+        themeMode = p.getString("themeMode", "SYSTEM") ?: "SYSTEM",
+        optimizationProfile = p.getString("optProfile", "BALANCED") ?: "BALANCED"
     )
 }

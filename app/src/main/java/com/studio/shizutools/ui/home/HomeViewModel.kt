@@ -8,39 +8,34 @@ import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.preferences.UserSettings
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.data.repository.AppManagerRepository
+import com.studio.shizutools.service.ActiveTempSession
 import com.studio.shizutools.service.TempLaunchService
 import com.studio.shizutools.shizuku.ShizukuManager
-import com.studio.shizutools.util.DeviceInfo
-import com.studio.shizutools.util.DeviceInfoProvider
+import com.studio.shizutools.util.PackageValidator
 import com.studio.shizutools.util.ShortcutHelper
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class AdbTerminalResult(
-    val command: String,
-    val success: Boolean,
-    val output: String,
-    val error: String,
-    val timestamp: Long = System.currentTimeMillis()
-)
-
 data class HomeUiState(
-    val deviceInfo: DeviceInfo? = null,
     val isShizukuRunning: Boolean = false,
     val hasShizukuPermission: Boolean = false,
-    val pinnedApps: List<AppInfo> = emptyList(),
-    val totalFrozenAppsCount: Int = 0,
+    val pinnedApps: ImmutableList<AppInfo> = persistentListOf(),
     val totalFreezeActionsCount: Int = 0,
-    val estimatedRamSavedMb: Int = 0,
     val activeTempLaunchPkg: String? = null,
     val remainingSeconds: Int = 0,
-    val activeSessions: List<com.studio.shizutools.service.ActiveTempSession> = emptyList(),
+    val activeSessions: ImmutableList<ActiveTempSession> = persistentListOf(),
     val isLoading: Boolean = true,
     val userSettings: UserSettings = UserSettings()
 )
@@ -51,105 +46,70 @@ class HomeViewModel(
     private val preferencesRepository: UserPreferencesRepository
 ) : ViewModel() {
 
-    private val _terminalResult = MutableStateFlow<AdbTerminalResult?>(null)
-    val terminalResult: StateFlow<AdbTerminalResult?> = _terminalResult.asStateFlow()
-
-    private val _isExecutingCommand = MutableStateFlow(false)
-    val isExecutingCommand: StateFlow<Boolean> = _isExecutingCommand.asStateFlow()
-
-    private val _deviceInfo = MutableStateFlow<DeviceInfo?>(null)
-    val deviceInfo: StateFlow<DeviceInfo?> = _deviceInfo.asStateFlow()
-
-    private val _allApps = MutableStateFlow<List<AppInfo>>(emptyList())
-
     // Tracks transient drag order without permanently masking live DB updates
     private val _pendingOrderPkgs = MutableStateFlow<List<String>?>(null)
 
     val uiState: StateFlow<HomeUiState> = combine(
-        _deviceInfo,
         ShizukuManager.isServiceRunning,
         ShizukuManager.hasPermission,
-        _allApps,
-        repository.pinnedAppsFlow,
+        repository.pinnedAppsFlow.map { it to true }.onStart { emit(emptyList<AppInfo>() to false) },
         repository.totalFreezeCount,
         TempLaunchService.activeTempPackage,
         TempLaunchService.remainingSeconds,
         TempLaunchService.activeSessionsFlow,
         preferencesRepository.userSettingsFlow,
-        _pendingOrderPkgs
+        _pendingOrderPkgs,
+        repository.isSyncing
     ) { args: Array<Any?> ->
-        val devInfo = args[0] as? DeviceInfo
-        val shizukuRunning = (args[1] as? Boolean) ?: false
-        val shizukuPerm = (args[2] as? Boolean) ?: false
+        val shizukuRunning = (args[0] as? Boolean) ?: false
+        val shizukuPerm = (args[1] as? Boolean) ?: false
         @Suppress("UNCHECKED_CAST")
-        val appsList = (args[3] as? List<AppInfo>) ?: emptyList()
+        val pinnedEmission = args[2] as? Pair<List<AppInfo>, Boolean> ?: (emptyList<AppInfo>() to false)
+        val dbPinnedList = pinnedEmission.first
+        val hasPinnedEmitted = pinnedEmission.second
+        val freezeCount = (args[3] as? Int) ?: 0
+        val tempPkg = args[4] as? String
+        val remSecs = (args[5] as? Int) ?: 0
         @Suppress("UNCHECKED_CAST")
-        val dbPinnedList = (args[4] as? List<AppInfo>) ?: emptyList()
-        val freezeCount = (args[5] as? Int) ?: 0
-        val tempPkg = args[6] as? String
-        val remSecs = (args[7] as? Int) ?: 0
+        val sessionsList = ((args[6] as? List<ActiveTempSession>) ?: emptyList()).toImmutableList()
+        val settings = (args[7] as? UserSettings) ?: UserSettings()
         @Suppress("UNCHECKED_CAST")
-        val sessionsList = (args[8] as? List<com.studio.shizutools.service.ActiveTempSession>) ?: emptyList()
-        val settings = (args[9] as? UserSettings) ?: UserSettings()
-        @Suppress("UNCHECKED_CAST")
-        val pendingOrder = args[10] as? List<String>
+        val pendingOrder = args[8] as? List<String>
+        val isSyncing = (args[9] as? Boolean) ?: false
 
         // Preserve live DB state updates; only order by pending drag list when active
-        val pinnedAppsList = pendingOrder?.let { order ->
+        val pinnedAppsList = (pendingOrder?.let { order ->
             val map = dbPinnedList.associateBy { it.packageName }
             order.mapNotNull { map[it] } + dbPinnedList.filter { it.packageName !in order }
-        } ?: dbPinnedList
-
-        val frozenAppsCount = appsList.count { it.isFrozen }
-        val ramSaved = frozenAppsCount * 145 // ~145MB saved per frozen app estimate
+        } ?: dbPinnedList).toImmutableList()
 
         HomeUiState(
-            deviceInfo = devInfo,
             isShizukuRunning = shizukuRunning,
             hasShizukuPermission = shizukuPerm,
             pinnedApps = pinnedAppsList,
-            totalFrozenAppsCount = frozenAppsCount,
             totalFreezeActionsCount = freezeCount,
-            estimatedRamSavedMb = ramSaved,
             activeTempLaunchPkg = tempPkg,
             remainingSeconds = remSecs,
             activeSessions = sessionsList,
-            isLoading = appsList.isEmpty() && pinnedAppsList.isEmpty(),
+            isLoading = !hasPinnedEmitted || (isSyncing && pinnedAppsList.isEmpty()),
             userSettings = settings
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = HomeUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = HomeUiState()
+        )
 
     init {
-        loadDeviceInfo()
-        loadAppsAndPreloadCache()
+        repository.initAndPreloadAppsCache()
     }
 
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
-            loadDeviceInfo()
-            loadAppsAndPreloadCache()
-            ShizukuManager.checkStatus()
-        }
-    }
-
-    private fun loadDeviceInfo() {
-        viewModelScope.launch(Dispatchers.IO) {
-            _deviceInfo.value = DeviceInfoProvider.getDeviceInfo(context)
-        }
-    }
-
-    private fun loadAppsAndPreloadCache() {
-        viewModelScope.launch(Dispatchers.IO) {
             repository.initAndPreloadAppsCache()
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.cachedAppsFlow.collect { appsWithState ->
-                _allApps.value = appsWithState
-            }
+            ShizukuManager.checkStatus()
         }
     }
 
@@ -158,6 +118,11 @@ class HomeViewModel(
     }
 
     fun launchTemporaryMode(appInfo: AppInfo) {
+        if (!PackageValidator.isValidInstalledPackage(context, appInfo.packageName) ||
+            PackageValidator.isCriticalPackage(appInfo.packageName)
+        ) {
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val settings = uiState.value.userSettings
             TempLaunchService.startService(
@@ -193,7 +158,6 @@ class HomeViewModel(
             context = context,
             packageName = appInfo.packageName,
             appName = appInfo.appName,
-            appIcon = appInfo.icon,
             timeoutMinutes = settings.timeoutMinutes
         )
     }
@@ -222,37 +186,6 @@ class HomeViewModel(
             repository.updatePinnedAppsOrder(finalOrder)
             _pendingOrderPkgs.value = null
         }
-    }
-
-    fun addCustomAdbCommand(command: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferencesRepository.addCustomAdbCommand(command)
-        }
-    }
-
-    fun removeCustomAdbCommand(command: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferencesRepository.removeCustomAdbCommand(command)
-        }
-    }
-
-    fun executeTerminalCommand(command: String) {
-        if (command.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _isExecutingCommand.value = true
-            val res = ShizukuManager.executeAdbCommand(command.trim())
-            _terminalResult.value = AdbTerminalResult(
-                command = command.trim(),
-                success = res.success,
-                output = res.output,
-                error = res.error
-            )
-            _isExecutingCommand.value = false
-        }
-    }
-
-    fun clearTerminalResult() {
-        _terminalResult.value = null
     }
 
     class Factory(

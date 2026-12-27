@@ -84,6 +84,16 @@ android {
         aidl = true
         buildConfig = true
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+    sourceSets {
+        getByName("test").resources.directories.add("$projectDir/schemas")
+    }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -110,12 +120,15 @@ dependencies {
     // DataStore
     implementation(libs.androidx.datastore.preferences)
 
+    // Baseline Profile Installer for optimized cold-start & Compose first frame
+    implementation(libs.androidx.profileinstaller)
+
     // Shizuku
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
-    // WorkManager
-    implementation(libs.androidx.work.runtime.ktx)
+    // Unused dependencies commented out for APK size optimization:
+    // implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.androidx.junit)

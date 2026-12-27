@@ -68,8 +68,10 @@ fun shimmerBrush(showShimmer: Boolean = true, targetValue: Float = 1000f): Brush
 }
 
 @Composable
-fun AppItemSkeletonCard(modifier: Modifier = Modifier) {
-    val brush = shimmerBrush()
+fun AppItemSkeletonCard(
+    brush: Brush = shimmerBrush(),
+    modifier: Modifier = Modifier
+) {
 
     Card(
         modifier = modifier
@@ -126,12 +128,13 @@ fun SkeletonLoadingList(
     itemCount: Int = 8,
     modifier: Modifier = Modifier
 ) {
+    val sharedBrush = shimmerBrush()
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         repeat(itemCount) {
-            AppItemSkeletonCard()
+            AppItemSkeletonCard(brush = sharedBrush)
         }
     }
 }

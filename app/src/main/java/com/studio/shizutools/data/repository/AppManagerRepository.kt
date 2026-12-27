@@ -3,9 +3,10 @@ package com.studio.shizutools.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.graphics.drawable.Drawable
 import androidx.compose.runtime.Immutable
+import androidx.room.withTransaction
 import com.studio.shizutools.data.db.AppDao
+import com.studio.shizutools.data.db.AppDatabase
 import com.studio.shizutools.data.db.AppEntity
 import com.studio.shizutools.data.db.FreezeHistoryDao
 import com.studio.shizutools.data.db.FreezeHistoryEntity
@@ -14,6 +15,9 @@ import com.studio.shizutools.data.db.PinnedAppEntity
 import com.studio.shizutools.service.TempLaunchService
 import com.studio.shizutools.shizuku.ShizukuManager
 import com.studio.shizutools.util.AppIconCache
+import com.studio.shizutools.util.FloatingFastConfig
+import com.studio.shizutools.util.PackageValidator
+import com.studio.shizutools.util.PinnedSnapshotCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,36 +26,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 fun isCriticalPackage(packageName: String): Boolean {
-    val criticalSet = setOf(
-        "android",
-        "com.android.systemui",
-        "com.android.settings",
-        "com.google.android.gms",
-        "com.google.android.packageinstaller",
-        "com.android.packageinstaller",
-        "com.android.phone",
-        "com.android.dialer",
-        "com.android.launcher",
-        "com.android.launcher3",
-        "com.google.android.apps.nexuslauncher",
-        "moe.shizuku.privileged.api",
-        "com.studio.shizutools",
-        "com.studio.openapp"
-    )
-    return packageName in criticalSet || packageName.startsWith("com.android.systemui") || packageName == "android"
+    return PackageValidator.isCriticalPackage(packageName)
 }
 
 @Immutable
 data class AppInfo(
     val packageName: String,
     val appName: String,
-    val icon: Drawable?,
     val isFrozen: Boolean,
     val isPinned: Boolean,
     val isSystemApp: Boolean,
@@ -63,7 +53,8 @@ class AppManagerRepository(
     private val context: Context,
     private val appDao: AppDao,
     private val pinnedAppDao: PinnedAppDao,
-    private val freezeHistoryDao: FreezeHistoryDao
+    private val freezeHistoryDao: FreezeHistoryDao,
+    private val database: AppDatabase = AppDatabase.getInstance(context)
 ) {
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -71,22 +62,22 @@ class AppManagerRepository(
     val freezeHistory: Flow<List<FreezeHistoryEntity>> = freezeHistoryDao.getRecentHistory()
     val totalFreezeCount: Flow<Int> = freezeHistoryDao.getTotalFreezeCount()
 
+    private val syncInProgress = AtomicBoolean(false)
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
-    companion object {
-        @Volatile
-        var globalCachedAppList: List<AppInfo>? = null
-    }
+    // Derived Set<String> flow so 1-second remainingSeconds ticks do NOT trigger full app list recomputation
+    private val activePackageNamesFlow: Flow<Set<String>> = TempLaunchService.activeSessionsFlow
+        .map { list -> list.mapTo(HashSet()) { it.packageName }.toSet() }
+        .distinctUntilChanged()
 
-    // Direct real-time Room DB Flow for Pinned Apps
+    // Direct real-time Room DB Flow for Pinned Apps (no per-second countdown churn)
     val pinnedAppsFlow: Flow<List<AppInfo>> = combine(
         pinnedAppDao.getAllPinnedApps(),
         appDao.getAllApps(),
-        TempLaunchService.activeSessionsFlow
-    ) { pinnedEntities: List<PinnedAppEntity>, dbEntities: List<AppEntity>, activeSessions: List<com.studio.shizutools.service.ActiveTempSession> ->
+        activePackageNamesFlow
+    ) { pinnedEntities: List<PinnedAppEntity>, dbEntities: List<AppEntity>, activePkgs: Set<String> ->
         val dbAppsMap = dbEntities.associateBy { it.packageName }
-        val activePkgs = activeSessions.map { it.packageName }.toSet()
         val pm = context.packageManager
 
         val list = pinnedEntities.map { pinned ->
@@ -99,87 +90,51 @@ class AppManagerRepository(
                 try {
                     val ai = pm.getApplicationInfo(pkg, 0)
                     pm.getApplicationLabel(ai).toString()
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     pkg
-                }
-            }
-
-            val cachedBitmap = AppIconCache.get(pkg)
-            val iconDrawable = if (cachedBitmap != null) {
-                null
-            } else {
-                try {
-                    val ai = pm.getApplicationInfo(pkg, 0)
-                    val d = pm.getApplicationIcon(ai)
-                    val bitmap = AppIconCache.drawableToBitmap(d)
-                    AppIconCache.put(pkg, bitmap)
-                    d
-                } catch (e: Exception) {
-                    null
                 }
             }
 
             AppInfo(
                 packageName = pkg,
                 appName = appName,
-                icon = iconDrawable,
                 isFrozen = isFrozen,
                 isPinned = true,
                 isSystemApp = entity?.isSystemApp ?: false,
                 versionName = entity?.versionName ?: "1.0"
             )
         }
-        com.studio.shizutools.util.PinnedSnapshotCache.update(list)
+        PinnedSnapshotCache.update(list)
         list
     }.flowOn(Dispatchers.IO)
 
-    // 0ms Startup Flow reading directly from Room Database SQLite cache
+    // 0ms Startup Flow reading directly from Room Database SQLite cache (zero icon Binder IPC)
     val cachedAppsFlow: Flow<List<AppInfo>> = combine(
         appDao.getAllApps(),
         pinnedAppEntities,
-        TempLaunchService.activeSessionsFlow
-    ) { dbEntities: List<AppEntity>, pinnedList: List<PinnedAppEntity>, activeSessions: List<com.studio.shizutools.service.ActiveTempSession> ->
-        val pinnedSet = pinnedList.map { it.packageName }.toSet()
-        val activePkgs = activeSessions.map { it.packageName }.toSet()
-        val pm = context.packageManager
+        activePackageNamesFlow
+    ) { dbEntities: List<AppEntity>, pinnedList: List<PinnedAppEntity>, activePkgs: Set<String> ->
+        val pinnedSet = pinnedList.mapTo(HashSet()) { it.packageName }
 
         val resultList = dbEntities.map { entity ->
             val isPinned = pinnedSet.contains(entity.packageName) || entity.isPinned
             val isTempActive = entity.packageName in activePkgs
             val isFrozenState = if (isTempActive) false else entity.isFrozen
 
-            // Efficient Icon retrieve: checks RAM LruCache first; if null, loads & caches
-            val cachedBitmap = AppIconCache.get(entity.packageName)
-            val iconDrawable = if (cachedBitmap != null) {
-                null // Handled directly in Composable via AppIconCache or Coil
-            } else {
-                try {
-                    val appInfo = pm.getApplicationInfo(entity.packageName, 0)
-                    val d = pm.getApplicationIcon(appInfo)
-                    val bitmap = AppIconCache.drawableToBitmap(d)
-                    AppIconCache.put(entity.packageName, bitmap)
-                    d
-                } catch (e: Exception) {
-                    null
-                }
-            }
-
             AppInfo(
                 packageName = entity.packageName,
                 appName = entity.appName,
-                icon = iconDrawable,
                 isFrozen = isFrozenState,
                 isPinned = isPinned,
                 isSystemApp = entity.isSystemApp,
                 versionName = entity.versionName
             )
         }
-        globalCachedAppList = resultList
         resultList
     }.flowOn(Dispatchers.IO)
 
     /**
-     * Initializes app loading instantly from Room DB (<1ms) and triggers background chunked sync.
+     * Initializes app loading instantly from Room DB (<1ms) and triggers background sync.
      */
     fun initAndPreloadAppsCache() {
         repositoryScope.launch(Dispatchers.IO) {
@@ -188,11 +143,14 @@ class AppManagerRepository(
     }
 
     /**
-     * Chunked Background Fetching (20 items per chunk) to avoid main thread lock
-     * and achieve instant responsiveness.
+     * Atomic background package sync:
+     * - Preloads icons ONLY for pinned apps into AppIconCache and updates PinnedSnapshotCache
+     * - Avoids processing pinned packages twice
+     * - Runs a single db.withTransaction to prevent repeated Room InvalidationTracker storms
+     * - Cleans up uninstalled packages from both app_entities and pinned_apps in chunks of 500
      */
     suspend fun syncInstalledAppsChunked() = withContext(Dispatchers.IO) {
-        if (_isSyncing.value) return@withContext
+        if (!syncInProgress.compareAndSet(false, true)) return@withContext
         _isSyncing.value = true
 
         try {
@@ -206,79 +164,116 @@ class AppManagerRepository(
             }
 
             val installedPackageNames = allValidPkgs.map { it.packageName }
-            val pinnedList = pinnedAppDao.getAllPinnedApps().first()
-            val pinnedSet = pinnedList.map { it.packageName }.toSet()
+            val installedSet = installedPackageNames.toHashSet()
 
-            // 1. Process and cache ALL Pinned Apps FIRST for instant UI startup
-            val pinnedPkgs = allValidPkgs.filter { pinnedSet.contains(it.packageName) }
+            val initialPinnedList = pinnedAppDao.getAllPinnedAppsSync()
+            val initialOrderMap = initialPinnedList.associate { it.packageName to it.displayOrder }
+            val initialPinnedSet = initialOrderMap.keys
+
+            // Partition once so pinned packages are never processed twice
+            val (pinnedPkgs, otherPkgs) = allValidPkgs.partition { it.packageName in initialPinnedSet }
+
+            // 1. Map pinned apps & warm icons ONLY for pinned apps + update PinnedSnapshotCache
             val pinnedEntities = pinnedPkgs.mapNotNull { pkgInfo ->
-                mapPackageToEntity(pm, pkgInfo, pinnedSet)
-            }
-            if (pinnedEntities.isNotEmpty()) {
-                appDao.insertApps(pinnedEntities)
+                mapPackageToEntity(pm, pkgInfo, isPinned = true)
             }
 
-            // 2. Initial Top 20 Apps
-            val topChunk = allValidPkgs.take(20)
-            val topEntities = topChunk.mapNotNull { pkgInfo ->
-                mapPackageToEntity(pm, pkgInfo, pinnedSet)
-            }
-            if (topEntities.isNotEmpty()) {
-                appDao.insertApps(topEntities)
-            }
-
-            // 3. Remaining apps fetched in chunks of 20
-            val remaining = allValidPkgs.drop(20)
-            remaining.chunked(20).forEach { chunk ->
-                val chunkEntities = chunk.mapNotNull { pkgInfo ->
-                    mapPackageToEntity(pm, pkgInfo, pinnedSet)
+            val pinnedSnapshots = pinnedEntities
+                .sortedBy { initialOrderMap[it.packageName] ?: Int.MAX_VALUE }
+                .map { entity ->
+                    if (AppIconCache.get(entity.packageName) == null) {
+                        try {
+                            val d = pm.getApplicationIcon(entity.packageName)
+                            val bmp = AppIconCache.drawableToBitmap(d)
+                            AppIconCache.put(entity.packageName, bmp, isPinned = true)
+                        } catch (_: Exception) {
+                        }
+                    } else {
+                        AppIconCache.promoteToPinned(entity.packageName)
+                    }
+                    AppInfo(
+                        packageName = entity.packageName,
+                        appName = entity.appName,
+                        isFrozen = entity.isFrozen,
+                        isPinned = true,
+                        isSystemApp = entity.isSystemApp,
+                        versionName = entity.versionName
+                    )
                 }
-                if (chunkEntities.isNotEmpty()) {
-                    appDao.insertApps(chunkEntities)
-                }
+            if (pinnedSnapshots.isNotEmpty()) {
+                PinnedSnapshotCache.update(pinnedSnapshots)
             }
 
-            // 4. Clean up uninstalled apps from DB
-            if (installedPackageNames.isNotEmpty()) {
-                appDao.deleteAppsNotIn(installedPackageNames)
+            // 2. Map remaining apps (metadata only — zero icon decoding)
+            val otherEntities = otherPkgs.mapNotNull { pkgInfo ->
+                mapPackageToEntity(pm, pkgInfo, isPinned = false)
+            }
+
+            val collectedEntities = pinnedEntities + otherEntities
+
+            // 3. Single Room transaction preserving latest live pin states and cleaning stale rows
+            database.withTransaction {
+                val livePinnedSet = pinnedAppDao.getAllPinnedAppsSync().mapTo(HashSet()) { it.packageName }
+
+                val finalEntities = collectedEntities.map { entity ->
+                    val livePinned = entity.packageName in livePinnedSet
+                    if (entity.isPinned == livePinned) entity else entity.copy(isPinned = livePinned)
+                }
+                if (finalEntities.isNotEmpty()) {
+                    appDao.insertApps(finalEntities)
+                }
+
+                // Clean up uninstalled apps from both app_entities and pinned_apps in chunks of 500
+                val staleAppPkgs = appDao.getAllAppsSync()
+                    .map { it.packageName }
+                    .filter { it !in installedSet }
+                staleAppPkgs.chunked(500).forEach { chunk ->
+                    appDao.deleteAppsByPackageNames(chunk)
+                }
+
+                val stalePinnedPkgs = pinnedAppDao.getAllPinnedAppsSync()
+                    .map { it.packageName }
+                    .filter { it !in installedSet }
+                stalePinnedPkgs.chunked(500).forEach { chunk ->
+                    pinnedAppDao.deletePinnedByPackageNames(chunk)
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         } finally {
             _isSyncing.value = false
+            syncInProgress.set(false)
         }
     }
 
     private fun mapPackageToEntity(
         pm: PackageManager,
         pkgInfo: android.content.pm.PackageInfo,
-        pinnedSet: Set<String> = emptySet()
+        isPinned: Boolean
     ): AppEntity? {
-        val pkgName = pkgInfo.packageName
-        val appInfo = pkgInfo.applicationInfo ?: return null
-        val appName = pm.getApplicationLabel(appInfo).toString()
+        return try {
+            val pkgName = pkgInfo.packageName
+            val appInfo = pkgInfo.applicationInfo ?: return null
+            val appName = pm.getApplicationLabel(appInfo).toString()
 
-        val setting = pm.getApplicationEnabledSetting(pkgName)
-        val isEnabled = appInfo.enabled
-        val isFrozen = !isEnabled || setting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER || setting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-        val isPinned = pinnedSet.contains(pkgName)
+            val setting = pm.getApplicationEnabledSetting(pkgName)
+            val isEnabled = appInfo.enabled
+            val isFrozen = !isEnabled ||
+                setting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                setting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
 
-        // Preload icon into LruCache
-        try {
-            val d = pm.getApplicationIcon(appInfo)
-            val bitmap = AppIconCache.drawableToBitmap(d)
-            AppIconCache.put(pkgName, bitmap)
-        } catch (_: Exception) {}
-
-        return AppEntity(
-            packageName = pkgName,
-            appName = appName,
-            isFrozen = isFrozen,
-            isPinned = isPinned,
-            isSystemApp = isSystem,
-            versionName = pkgInfo.versionName ?: "1.0"
-        )
+            AppEntity(
+                packageName = pkgName,
+                appName = appName,
+                isFrozen = isFrozen,
+                isPinned = isPinned,
+                isSystemApp = isSystem,
+                versionName = pkgInfo.versionName ?: "1.0"
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
@@ -292,11 +287,13 @@ class AppManagerRepository(
         if (isCurrentlyPinned) {
             pinnedAppDao.deletePinned(packageName)
             appDao.updatePinState(packageName, false)
+            AppIconCache.evictPinned(packageName)
         } else {
             val currentPinned = pinnedAppDao.getAllPinnedApps().first()
             val nextOrder = (currentPinned.maxOfOrNull { it.displayOrder } ?: -1) + 1
             pinnedAppDao.insertPinned(PinnedAppEntity(packageName = packageName, displayOrder = nextOrder))
             appDao.updatePinState(packageName, true)
+            AppIconCache.promoteToPinned(packageName)
         }
     }
 
@@ -308,6 +305,12 @@ class AppManagerRepository(
     }
 
     suspend fun freezeApp(packageName: String, appName: String): Boolean = withContext(Dispatchers.IO) {
+        if (!PackageValidator.isValidPackageName(packageName) || PackageValidator.isCriticalPackage(packageName)) {
+            return@withContext false
+        }
+        if (FloatingFastConfig.get(context).optimizationProfile == "AGGRESSIVE") {
+            ShizukuManager.forceStopApp(packageName)
+        }
         val res = ShizukuManager.freezeApp(packageName)
         if (res.success) {
             appDao.updateFreezeState(packageName, true)

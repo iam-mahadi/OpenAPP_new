@@ -5,11 +5,17 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
-import android.view.Gravity
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.studio.shizutools.data.preferences.UserPreferencesRepository
+import com.studio.shizutools.OpenAppApplication
+import com.studio.shizutools.data.db.FreezeHistoryEntity
+import com.studio.shizutools.data.preferences.UserSettings
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.service.PinnedFolderOverlayService
 import com.studio.shizutools.service.TempLaunchService
@@ -53,24 +59,31 @@ class PinnedFolderActivity : ComponentActivity() {
             return
         }
 
-        // 2. Fallback: Lock window to exact target dimensions BEFORE setContent (frame-0 zero jump)
+        // 2. Fallback: Full-screen translucent window so scrim fills screen and taps outside dismiss cleanly
+        enableEdgeToEdge()
         try {
             window.setBackgroundDrawableResource(android.R.color.transparent)
-            val snap = FloatingFastConfig.get(this)
-            val dm = resources.displayMetrics
-            val horizontalPaddingPx = (40 * dm.density).toInt()
-            val targetWidth = ((snap.widthDp * dm.density).toInt() + horizontalPaddingPx)
-                .coerceAtMost(dm.widthPixels)
-            val targetHeight = (snap.maxHeightDp * dm.density).toInt()
-                .coerceAtMost((dm.heightPixels * 0.90f).toInt())
-            window.setLayout(targetWidth, targetHeight)
-            window.setGravity(Gravity.CENTER)
+            window.setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
         } catch (e: Exception) {
-            Log.e("PinnedFolderActivity", "Error setting window layout", e)
+            Log.e("PinnedFolderActivity", "Error setting full-screen window layout", e)
         }
 
+        val initialThemeMode = FloatingFastConfig.get(applicationContext).themeMode
         setContent {
-            ShizuToolsTheme {
+            val repo = remember { OpenAppApplication.preferencesRepository(applicationContext) }
+            val userSettings by repo.userSettingsFlow.collectAsStateWithLifecycle(
+                initialValue = UserSettings(themeMode = initialThemeMode)
+            )
+            ShizuToolsTheme(themeMode = userSettings.themeMode) {
                 LightFloatingFolderView(
                     onDismiss = { finish() },
                     onAppClick = { appInfo -> launchAppFromFolder(appInfo) },
@@ -83,12 +96,18 @@ class PinnedFolderActivity : ComponentActivity() {
     private fun launchAppFromFolder(appInfo: AppInfo) {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val repo = UserPreferencesRepository(applicationContext)
+                val repo = OpenAppApplication.preferencesRepository(applicationContext)
                 val settings = repo.userSettingsFlow.first()
+                val db = OpenAppApplication.database(applicationContext)
 
-                // 1. Unfreeze via Shizuku (safe call)
+                // 1. Unfreeze via Shizuku and sync Room state
                 try {
-                    ShizukuManager.unfreezeApp(appInfo.packageName)
+                    val unfreezeRes = ShizukuManager.unfreezeApp(appInfo.packageName)
+                    if (unfreezeRes.success) {
+                        runCatching {
+                            db.appDao().updateFreezeState(appInfo.packageName, false)
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.e("PinnedFolderActivity", "Failed to unfreeze app", e)
                 }
@@ -101,14 +120,26 @@ class PinnedFolderActivity : ComponentActivity() {
                     startActivity(launchIntent)
                 }
 
-                // 3. Start auto-freeze service (safe call)
+                // 3. Record TEMP_LAUNCH history
+                runCatching {
+                    db.freezeHistoryDao().insertHistory(
+                        FreezeHistoryEntity(
+                            packageName = appInfo.packageName,
+                            appName = appInfo.appName,
+                            action = "TEMP_LAUNCH"
+                        )
+                    )
+                }
+
+                // 4. Start auto-freeze service without duplicating unfreeze/launch
                 try {
                     TempLaunchService.startService(
                         context = applicationContext,
                         packageName = appInfo.packageName,
                         timeoutMinutes = settings.timeoutMinutes,
                         autoFreezeRecent = settings.autoDisableOnRecentClear,
-                        showNotification = settings.showPersistentNotification
+                        showNotification = settings.showPersistentNotification,
+                        alreadyLaunched = true
                     )
                 } catch (e: Exception) {
                     Log.e("PinnedFolderActivity", "Failed to start TempLaunchService", e)

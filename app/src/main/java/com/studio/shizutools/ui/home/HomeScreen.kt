@@ -7,22 +7,30 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.launch
+import java.util.Locale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,19 +77,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.ui.components.PinnedAppCard
+import com.studio.shizutools.ui.components.PinnedAppOptionsBottomSheet
 import com.studio.shizutools.ui.components.ShizukuGuideDialog
 import com.studio.shizutools.ui.components.ShizukuStatusChip
 import com.studio.shizutools.ui.components.SkeletonLoadingList
-import com.studio.shizutools.ui.theme.StatusGreen
-import com.studio.shizutools.ui.theme.StatusRed
+import com.studio.shizutools.ui.theme.adaptiveStatusGreen
+import com.studio.shizutools.ui.theme.adaptiveStatusRed
+import com.studio.shizutools.ui.theme.adaptiveStatusRedContent
 
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import com.studio.shizutools.service.ActiveTempSession
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun formatRemainingDuration(remainingSeconds: Int): String {
+    val safe = remainingSeconds.coerceAtLeast(0)
+    val hours = safe / 3600
+    val minutes = (safe % 3600) / 60
+    val secs = safe % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, secs)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, secs)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
@@ -97,9 +120,31 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var showShizukuGuide by remember { mutableStateOf(false) }
+    var selectedAppForSheet by remember { mutableStateOf<AppInfo?>(null) }
     var draggingPackage by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableStateOf(0f) }
-    val itemThresholdPx = remember(density) { with(density) { 110.dp.toPx() } }
+    val fallbackItemHeightPx = remember(density) { with(density) { 80.dp.toPx() } }
+    val edgeScrollThresholdPx = remember(density) { with(density) { 64.dp.toPx() } }
+
+    selectedAppForSheet?.let { sheetApp ->
+        PinnedAppOptionsBottomSheet(
+            appInfo = sheetApp,
+            onDismiss = { selectedAppForSheet = null },
+            onTempLaunch = { viewModel.launchTemporaryMode(sheetApp) },
+            onCreateShortcut = {
+                val created = viewModel.createHomeShortcut(sheetApp)
+                if (created) {
+                    Toast.makeText(context, "Shortcut requested for ${sheetApp.appName}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Pinned shortcuts not supported by launcher", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onUnpin = {
+                viewModel.togglePin(sheetApp)
+                Toast.makeText(context, "${sheetApp.appName} unpinned from Home", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 
     if (showShizukuGuide) {
         ShizukuGuideDialog(
@@ -149,7 +194,9 @@ fun HomeScreen(
                         Icon(imageVector = Icons.Default.Settings, contentDescription = "Settings")
                     }
                 },
-                windowInsets = WindowInsets.statusBars,
+                windowInsets = WindowInsets.statusBars.union(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                ),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -160,7 +207,8 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding()),
+                .padding(top = innerPadding.calculateTopPadding())
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             // 1. Active Temporary Launch Sessions Banner
@@ -176,73 +224,84 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
-            } else if (uiState.activeTempLaunchPkg != null) {
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ActiveTempLaunchCard(
-                        packageName = uiState.activeTempLaunchPkg!!,
-                        remainingSeconds = uiState.remainingSeconds,
-                        onFreezeNow = { viewModel.freezeNow(uiState.activeTempLaunchPkg) },
-                        onExtendFiveMins = { viewModel.extendTempTime(5, uiState.activeTempLaunchPkg) },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
             }
 
-            // 2. Pinned Apps (Auto-Freeze) Header
+            // 2. Pinned Apps (Auto-Freeze) Header with FlowRow actions to prevent clipping on narrow screens
             item {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Pinned Apps",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmark,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Pinned Apps",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+
+                        val activeCount = uiState.pinnedApps.count { !it.isFrozen }
+                        val frozenCount = uiState.pinnedApps.count { it.isFrozen }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                text = "${uiState.pinnedApps.size} pinned • ${activeCount}a • ${frozenCount}f",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     val activeSessionsCount = uiState.activeSessions.size
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (activeSessionsCount > 0) {
+                            val statusRed = adaptiveStatusRed()
                             Surface(
                                 onClick = { viewModel.freezeAllActive() },
                                 shape = RoundedCornerShape(10.dp),
-                                color = StatusRed.copy(alpha = 0.15f),
-                                border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.4f)),
+                                color = statusRed.copy(alpha = 0.15f),
+                                border = BorderStroke(1.dp, statusRed.copy(alpha = 0.4f)),
                                 modifier = Modifier.testTag("btn_quick_freeze_all")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Stop,
                                         contentDescription = "Freeze All",
-                                        tint = StatusRed,
+                                        tint = statusRed,
                                         modifier = Modifier.size(13.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Freeze Active ($activeSessionsCount)",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = StatusRed
+                                        color = statusRed
                                     )
                                 }
                             }
@@ -262,7 +321,7 @@ fun HomeScreen(
                             modifier = Modifier.testTag("btn_pin_folder_shortcut")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -279,21 +338,6 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
-                        }
-
-                        val activeCount = uiState.pinnedApps.count { !it.isFrozen }
-                        val frozenCount = uiState.pinnedApps.count { it.isFrozen }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                        ) {
-                            Text(
-                                text = "${uiState.pinnedApps.size} pinned • ${activeCount}a • ${frozenCount}f",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
                         }
                     }
                 }
@@ -319,53 +363,72 @@ fun HomeScreen(
                 ) { appInfo ->
                     val isDraggingThis = draggingPackage == appInfo.packageName
 
-                    val dragModifier = Modifier
-                        .pointerInput(appInfo.packageName) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggingPackage = appInfo.packageName
-                                    dragOffsetY = 0f
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetY += dragAmount.y
-                                    val currentList = currentPinnedApps
-                                    val currentIndex = currentList.indexOfFirst { it.packageName == draggingPackage }
-                                    if (currentIndex != -1) {
-                                        if (dragOffsetY > itemThresholdPx && currentIndex < currentList.size - 1) {
-                                            viewModel.movePinnedApp(currentIndex, currentIndex + 1)
-                                            dragOffsetY -= itemThresholdPx
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        } else if (dragOffsetY < -itemThresholdPx && currentIndex > 0) {
-                                            viewModel.movePinnedApp(currentIndex, currentIndex - 1)
-                                            dragOffsetY += itemThresholdPx
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                    // Edge Auto-scroll when dragging near boundary
-                                    if (dragOffsetY > itemThresholdPx * 0.75f && listState.canScrollForward) {
-                                        coroutineScope.launch {
-                                            listState.scrollBy(24f)
-                                        }
-                                    } else if (dragOffsetY < -itemThresholdPx * 0.75f && listState.canScrollBackward) {
-                                        coroutineScope.launch {
-                                            listState.scrollBy(-24f)
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    draggingPackage = null
-                                    dragOffsetY = 0f
-                                    viewModel.onDragFinished()
-                                },
-                                onDragCancel = {
-                                    draggingPackage = null
-                                    dragOffsetY = 0f
-                                    viewModel.onDragFinished()
+                    val dragHandleModifier = Modifier.pointerInput(appInfo.packageName) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                draggingPackage = appInfo.packageName
+                                dragOffsetY = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetY += dragAmount.y
+                                val currentList = currentPinnedApps
+                                val currentIndex = currentList.indexOfFirst { it.packageName == draggingPackage }
+                                val visiblePinnedItems = listState.layoutInfo.visibleItemsInfo.filter { item ->
+                                    item.key is String && currentList.any { it.packageName == item.key }
                                 }
-                            )
-                        }
+                                val draggedItemInfo = visiblePinnedItems.firstOrNull { it.key == draggingPackage }
+                                val actualItemHeightPx = (
+                                    draggedItemInfo?.size?.toFloat()
+                                        ?: visiblePinnedItems.takeIf { it.isNotEmpty() }
+                                            ?.map { it.size }?.average()?.toFloat()
+                                        ?: fallbackItemHeightPx
+                                    ).coerceAtLeast(1f)
+
+                                if (currentIndex != -1) {
+                                    if (dragOffsetY > actualItemHeightPx && currentIndex < currentList.size - 1) {
+                                        viewModel.movePinnedApp(currentIndex, currentIndex + 1)
+                                        dragOffsetY -= actualItemHeightPx
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (dragOffsetY < -actualItemHeightPx && currentIndex > 0) {
+                                        viewModel.movePinnedApp(currentIndex, currentIndex - 1)
+                                        dragOffsetY += actualItemHeightPx
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+
+                                // Edge Auto-scroll based on actual dragged item viewport bounds
+                                if (draggedItemInfo != null) {
+                                    val visualTop = draggedItemInfo.offset + dragOffsetY
+                                    val visualBottom = visualTop + actualItemHeightPx
+                                    val viewportStart = listState.layoutInfo.viewportStartOffset.toFloat()
+                                    val viewportEnd = listState.layoutInfo.viewportEndOffset.toFloat()
+                                    if (visualBottom > viewportEnd - edgeScrollThresholdPx && listState.canScrollForward) {
+                                        coroutineScope.launch {
+                                            listState.scrollBy(18f)
+                                        }
+                                    } else if (visualTop < viewportStart + edgeScrollThresholdPx && listState.canScrollBackward) {
+                                        coroutineScope.launch {
+                                            listState.scrollBy(-18f)
+                                        }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                draggingPackage = null
+                                dragOffsetY = 0f
+                                viewModel.onDragFinished()
+                            },
+                            onDragCancel = {
+                                draggingPackage = null
+                                dragOffsetY = 0f
+                                viewModel.onDragFinished()
+                            }
+                        )
+                    }
+
+                    val cardTransformModifier = Modifier
                         .graphicsLayer {
                             if (isDraggingThis) {
                                 translationY = dragOffsetY
@@ -379,21 +442,10 @@ fun HomeScreen(
                     PinnedAppCard(
                         appInfo = appInfo,
                         isDragging = isDraggingThis,
-                        dragModifier = dragModifier,
+                        dragHandleModifier = dragHandleModifier,
                         onTempLaunch = { viewModel.launchTemporaryMode(appInfo) },
-                        onCreateShortcut = {
-                            val created = viewModel.createHomeShortcut(appInfo)
-                            if (created) {
-                                Toast.makeText(context, "Shortcut requested for ${appInfo.appName}", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Pinned shortcuts not supported by launcher", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onUnpin = {
-                            viewModel.togglePin(appInfo)
-                            Toast.makeText(context, "${appInfo.appName} unpinned from Home", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        onMoreClick = { selectedAppForSheet = appInfo },
+                        modifier = cardTransformModifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
             }
@@ -414,13 +466,16 @@ fun ActiveTempSessionsCard(
     onKeepActive: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val statusGreen = adaptiveStatusGreen()
+    val statusRed = adaptiveStatusRed()
+    val statusRedContent = adaptiveStatusRedContent()
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = StatusGreen.copy(alpha = 0.12f)
+            containerColor = statusGreen.copy(alpha = 0.12f)
         ),
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, statusGreen.copy(alpha = 0.35f))
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -436,7 +491,7 @@ fun ActiveTempSessionsCard(
                     Icon(
                         imageVector = Icons.Default.HourglassBottom,
                         contentDescription = "Active Timer",
-                        tint = StatusGreen,
+                        tint = statusGreen,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -444,14 +499,17 @@ fun ActiveTempSessionsCard(
                         text = if (sessions.size > 1) "Active Temporary Apps (${sessions.size})" else "Active Temp Mode",
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        color = StatusGreen
+                        color = statusGreen
                     )
                 }
 
                 if (sessions.size > 1) {
                     Button(
                         onClick = onFreezeAll,
-                        colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = statusRed,
+                            contentColor = statusRedContent
+                        ),
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(28.dp).testTag("btn_freeze_all_sessions")
@@ -463,9 +521,7 @@ fun ActiveTempSessionsCard(
 
             // Per-session rows
             sessions.forEach { session ->
-                val minutes = session.remainingSeconds / 60
-                val secs = session.remainingSeconds % 60
-                val timeStr = String.format("%02d:%02d", minutes, secs)
+                val timeStr = formatRemainingDuration(session.remainingSeconds)
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -494,14 +550,14 @@ fun ActiveTempSessionsCard(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
-                                    color = StatusGreen.copy(alpha = 0.2f)
+                                    color = statusGreen.copy(alpha = 0.2f)
                                 ) {
                                     Text(
                                         text = timeStr,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace,
-                                        color = StatusGreen,
+                                        color = statusGreen,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -515,8 +571,8 @@ fun ActiveTempSessionsCard(
                             OutlinedButton(
                                 onClick = { onExtendFiveMins(session.packageName) },
                                 shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusGreen),
-                                border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = statusGreen),
+                                border = BorderStroke(1.dp, statusGreen.copy(alpha = 0.6f)),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp)
                             ) {
@@ -536,7 +592,10 @@ fun ActiveTempSessionsCard(
 
                             Button(
                                 onClick = { onFreezeNow(session.packageName) },
-                                colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = statusRed,
+                                    contentColor = statusRedContent
+                                ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp)
@@ -547,112 +606,6 @@ fun ActiveTempSessionsCard(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ActiveTempLaunchCard(
-    packageName: String,
-    remainingSeconds: Int,
-    onFreezeNow: () -> Unit,
-    onExtendFiveMins: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val minutes = remainingSeconds / 60
-    val secs = remainingSeconds % 60
-    val timeStr = String.format("%02d:%02d", minutes, secs)
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = StatusGreen.copy(alpha = 0.15f)
-        ),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.HourglassBottom,
-                    contentDescription = "Timer",
-                    tint = StatusGreen,
-                    modifier = Modifier.size(26.dp)
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                val context = LocalContext.current
-                val displayAppName = remember(packageName) {
-                    try {
-                        val ai = context.packageManager.getApplicationInfo(packageName, 0)
-                        context.packageManager.getApplicationLabel(ai).toString()
-                    } catch (_: Exception) {
-                        packageName
-                    }
-                }
-                Column {
-                    Text(
-                        text = displayAppName,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = StatusGreen,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = timeStr,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onExtendFiveMins,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusGreen),
-                    border = BorderStroke(1.dp, StatusGreen),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.testTag("btn_extend_time_five_mins")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Extend",
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("+5m", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Button(
-                    onClick = onFreezeNow,
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.testTag("btn_active_freeze_now")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("Freeze", fontSize = 11.sp)
                 }
             }
         }

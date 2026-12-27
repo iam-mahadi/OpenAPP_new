@@ -11,7 +11,6 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -26,7 +25,6 @@ data class UserSettings(
     val showPersistentNotification: Boolean = true,
     val themeMode: String = "SYSTEM", // "SYSTEM", "DARK", "LIGHT"
     val optimizationProfile: String = "BALANCED", // "BALANCED", "AGGRESSIVE", "BATTERY_SAVER"
-    val customAdbCommands: List<String> = emptyList(),
     // Floating Window Theme & Customization Settings
     val floatingThemePreset: String = FloatingThemeConfig.PRESET_DYNAMIC_MONET,
     val floatingUseDynamicWallpaperColor: Boolean = true,
@@ -52,7 +50,6 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_PERSISTENT_NOTIFICATION = booleanPreferencesKey("show_persistent_notification")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val OPTIMIZATION_PROFILE = stringPreferencesKey("optimization_profile")
-        val CUSTOM_ADB_COMMANDS = stringSetPreferencesKey("custom_adb_commands")
 
         // Floating Window Theme Keys
         val FLOATING_THEME_PRESET = stringPreferencesKey("floating_theme_preset")
@@ -91,7 +88,6 @@ class UserPreferencesRepository(private val context: Context) {
                 showPersistentNotification = prefs[PreferencesKeys.SHOW_PERSISTENT_NOTIFICATION] ?: true,
                 themeMode = prefs[PreferencesKeys.THEME_MODE] ?: "SYSTEM",
                 optimizationProfile = prefs[PreferencesKeys.OPTIMIZATION_PROFILE] ?: "BALANCED",
-                customAdbCommands = prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS]?.toList() ?: emptyList(),
                 floatingThemePreset = prefs[PreferencesKeys.FLOATING_THEME_PRESET] ?: defaultPreset,
                 floatingUseDynamicWallpaperColor = prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] ?: (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
                 floatingCustomBgColor = prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] ?: 0xFFF1F5F9,
@@ -129,23 +125,6 @@ class UserPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun addCustomAdbCommand(command: String) {
-        if (command.isBlank()) return
-        context.dataStore.edit { prefs ->
-            val current = prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS]?.toMutableSet() ?: mutableSetOf()
-            current.add(command.trim())
-            prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS] = current
-        }
-    }
-
-    suspend fun removeCustomAdbCommand(command: String) {
-        context.dataStore.edit { prefs ->
-            val current = prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS]?.toMutableSet() ?: mutableSetOf()
-            current.remove(command.trim())
-            prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS] = current
-        }
-    }
-
     suspend fun updateTimeoutMinutes(minutes: Int) {
         context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.TIMEOUT_MINUTES] = minutes
@@ -165,15 +144,17 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateThemeMode(themeMode: String) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.THEME_MODE] = themeMode
         }
+        syncFastConfig(updated)
     }
 
     suspend fun updateOptimizationProfile(profile: String) {
-        context.dataStore.edit { prefs ->
+        val updated = context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.OPTIMIZATION_PROFILE] = profile
         }
+        syncFastConfig(updated)
     }
 
     private fun syncFastConfig(prefs: Preferences) {
@@ -198,7 +179,9 @@ class UserPreferencesRepository(private val context: Context) {
                 headerLayout = prefs[PreferencesKeys.FLOATING_HEADER_LAYOUT] ?: "STANDARD",
                 cardPaddingDp = prefs[PreferencesKeys.FLOATING_CARD_PADDING] ?: 16,
                 useDynamicColor = prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] ?: (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
-                customBgColor = prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] ?: 0xFFF1F5F9
+                customBgColor = prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] ?: 0xFFF1F5F9,
+                themeMode = prefs[PreferencesKeys.THEME_MODE] ?: "SYSTEM",
+                optimizationProfile = prefs[PreferencesKeys.OPTIMIZATION_PROFILE] ?: "BALANCED"
             )
         )
     }
@@ -309,7 +292,6 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[PreferencesKeys.SHOW_PERSISTENT_NOTIFICATION] = settings.showPersistentNotification
             prefs[PreferencesKeys.THEME_MODE] = settings.themeMode
             prefs[PreferencesKeys.OPTIMIZATION_PROFILE] = settings.optimizationProfile
-            prefs[PreferencesKeys.CUSTOM_ADB_COMMANDS] = settings.customAdbCommands.toSet()
 
             prefs[PreferencesKeys.FLOATING_THEME_PRESET] = settings.floatingThemePreset
             prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] = settings.floatingUseDynamicWallpaperColor
@@ -343,7 +325,9 @@ class UserPreferencesRepository(private val context: Context) {
                 headerLayout = settings.floatingHeaderLayout,
                 cardPaddingDp = settings.floatingCardPaddingDp,
                 useDynamicColor = settings.floatingUseDynamicWallpaperColor,
-                customBgColor = settings.floatingCustomBgColor
+                customBgColor = settings.floatingCustomBgColor,
+                themeMode = settings.themeMode,
+                optimizationProfile = settings.optimizationProfile
             )
         )
     }

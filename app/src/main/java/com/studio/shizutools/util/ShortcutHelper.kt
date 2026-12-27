@@ -14,6 +14,7 @@ import com.studio.shizutools.R
 object ShortcutHelper {
 
     const val ACTION_TEMP_LAUNCH = "com.studio.shizutools.ACTION_TEMP_LAUNCH"
+    const val LEGACY_ACTION_TEMP_LAUNCH = "moe.shizutools.action.LAUNCH_TEMP"
     const val ACTION_OPEN_FOLDER = "com.studio.shizutools.ACTION_OPEN_FOLDER"
     const val EXTRA_PACKAGE_NAME = "extra_package_name"
     const val EXTRA_TIMEOUT_MINUTES = "extra_timeout_minutes"
@@ -22,21 +23,23 @@ object ShortcutHelper {
         context: Context,
         packageName: String,
         appName: String,
-        appIcon: Drawable? = null,
         timeoutMinutes: Int = 5
     ): Boolean {
+        if (!PackageValidator.isValidPackageName(packageName) || PackageValidator.isCriticalPackage(packageName)) {
+            return false
+        }
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             return false
         }
 
         val launchIntent = Intent(context, ShortcutLauncherActivity::class.java).apply {
-            action = "moe.shizutools.action.LAUNCH_TEMP"
+            action = ACTION_TEMP_LAUNCH
             putExtra(EXTRA_PACKAGE_NAME, packageName)
             putExtra(EXTRA_TIMEOUT_MINUTES, timeoutMinutes)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
-        val resolvedIcon: Drawable? = appIcon ?: run {
+        val resolvedIcon: Drawable? = run {
             try {
                 context.packageManager.getApplicationIcon(packageName)
             } catch (e: Exception) {
@@ -84,15 +87,29 @@ object ShortcutHelper {
     }
 
     /**
-     * Converts an app icon Drawable into an unzoomed, perfectly proportioned IconCompat.
+     * Converts an app icon Drawable into an unzoomed, aspect-ratio-preserving (fitCenter) IconCompat.
      * Uses createWithBitmap instead of createWithAdaptiveBitmap so the Android system launcher
-     * does not crop the outer 25% or aggressively zoom into the icon.
+     * does not crop the outer 25% or distort non-square icons.
      */
-    private fun drawableToIconCompat(drawable: Drawable): IconCompat {
-        val size = 256
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    internal fun drawableToIconCompat(drawable: Drawable): IconCompat {
+        val targetSize = 192
+        val bitmap = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, size, size)
+        val intrinsicW = drawable.intrinsicWidth
+        val intrinsicH = drawable.intrinsicHeight
+        if (intrinsicW > 0 && intrinsicH > 0) {
+            val scale = minOf(
+                targetSize.toFloat() / intrinsicW.toFloat(),
+                targetSize.toFloat() / intrinsicH.toFloat()
+            )
+            val drawW = (intrinsicW * scale).toInt().coerceAtLeast(1)
+            val drawH = (intrinsicH * scale).toInt().coerceAtLeast(1)
+            val left = (targetSize - drawW) / 2
+            val top = (targetSize - drawH) / 2
+            drawable.setBounds(left, top, left + drawW, top + drawH)
+        } else {
+            drawable.setBounds(0, 0, targetSize, targetSize)
+        }
         drawable.draw(canvas)
 
         return IconCompat.createWithBitmap(bitmap)

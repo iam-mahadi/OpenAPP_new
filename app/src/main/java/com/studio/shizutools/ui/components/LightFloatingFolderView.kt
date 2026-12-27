@@ -2,7 +2,6 @@ package com.studio.shizutools.ui.components
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,14 +64,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.studio.shizutools.MainActivity
-import com.studio.shizutools.data.db.AppDatabase
+import com.studio.shizutools.OpenAppApplication
 import com.studio.shizutools.data.preferences.FloatingThemeConfig
-import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.repository.AppInfo
-import com.studio.shizutools.data.repository.AppManagerRepository
-import com.studio.shizutools.ui.theme.StatusGreen
-import com.studio.shizutools.ui.theme.StatusRed
-import com.studio.shizutools.util.AppIconCache
+import androidx.compose.ui.graphics.luminance
+import com.studio.shizutools.ui.theme.StatusDotActiveDark
+import com.studio.shizutools.ui.theme.StatusDotActiveLight
+import com.studio.shizutools.ui.theme.StatusDotFrozenDark
+import com.studio.shizutools.ui.theme.StatusDotFrozenLight
 import com.studio.shizutools.util.FloatingFastConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -92,12 +92,7 @@ fun LightFloatingFolderView(
 ) {
     val context = LocalContext.current
     val cachedInitialApps: List<AppInfo> = remember {
-        val memorySnapshot = com.studio.shizutools.util.PinnedSnapshotCache.getImmediate()
-        if (memorySnapshot.isNotEmpty()) {
-            memorySnapshot
-        } else {
-            AppManagerRepository.globalCachedAppList?.filter { it.isPinned } ?: emptyList()
-        }
+        com.studio.shizutools.util.PinnedSnapshotCache.getImmediate()
     }
     var pinnedApps by remember { mutableStateOf<List<AppInfo>>(cachedInitialApps) }
     var isLoading by remember { mutableStateOf<Boolean>(cachedInitialApps.isEmpty()) }
@@ -126,7 +121,7 @@ fun LightFloatingFolderView(
     }
 
     // Reactive DataStore configuration collection
-    val preferencesRepo = remember(context) { UserPreferencesRepository(context.applicationContext) }
+    val preferencesRepo = remember(context) { OpenAppApplication.preferencesRepository(context.applicationContext) }
     val storedThemeConfig by preferencesRepo.floatingThemeConfigFlow.collectAsStateWithLifecycle(
         initialValue = initialThemeConfig
     )
@@ -136,13 +131,18 @@ fun LightFloatingFolderView(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             try {
-                val db = AppDatabase.getInstance(context.applicationContext)
+                val db = OpenAppApplication.database(context.applicationContext)
                 val pinnedEntities = db.pinnedAppDao().getAllPinnedApps().first()
                 val pm = context.packageManager
 
+                val pkgList = pinnedEntities.map { it.packageName }.distinct()
+                val appEntitiesMap = pkgList.chunked(500)
+                    .flatMap { chunk -> db.appDao().getAppsByPackageNames(chunk) }
+                    .associateBy { it.packageName }
+
                 val list = pinnedEntities.map { pinned ->
                     val pkg = pinned.packageName
-                    val appEntity = db.appDao().getAppByPackageName(pkg)
+                    val appEntity = appEntitiesMap[pkg]
 
                     val appName = appEntity?.appName ?: run {
                         try {
@@ -153,25 +153,9 @@ fun LightFloatingFolderView(
                         }
                     }
 
-                    val cachedBitmap = AppIconCache.get(pkg)
-                    val iconDrawable = if (cachedBitmap != null) {
-                        BitmapDrawable(context.resources, cachedBitmap)
-                    } else {
-                        try {
-                            val ai = pm.getApplicationInfo(pkg, 0)
-                            val d = pm.getApplicationIcon(ai)
-                            val b = AppIconCache.drawableToBitmap(d)
-                            AppIconCache.put(pkg, b)
-                            BitmapDrawable(context.resources, b)
-                        } catch (e: Exception) {
-                            null
-                        }
-                    }
-
                     AppInfo(
                         packageName = pkg,
                         appName = appName,
-                        icon = iconDrawable,
                         isFrozen = appEntity?.isFrozen ?: false,
                         isPinned = true,
                         isSystemApp = appEntity?.isSystemApp ?: false,
@@ -193,20 +177,24 @@ fun LightFloatingFolderView(
         }
     }
 
-    // Studio backdrop scrim
+    // Studio backdrop scrim (ripple-free dismiss)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(activeConfig.scrimColor)
-            .clickable { onDismiss() },
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
         contentAlignment = Alignment.Center
     ) {
-        // Modern Translucent Frosted Glass Card locked at exact dimensions
+        // Modern Translucent Frosted Glass Card auto-hugging content up to configured maxHeightDp
         Card(
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .width(activeConfig.windowWidthDp.dp)
-                .height(activeConfig.maxHeightDp.dp)
+                .heightIn(max = activeConfig.maxHeightDp.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -221,12 +209,12 @@ fun LightFloatingFolderView(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .background(activeConfig.backgroundBrush)
                     .padding(horizontal = activeConfig.cardPaddingDp.dp, vertical = activeConfig.cardPaddingDp.dp)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     // Header: STANDARD, COMPACT, or MINIMAL
                     if (activeConfig.headerLayout == "MINIMAL") {
@@ -399,7 +387,9 @@ fun LightFloatingFolderView(
                                     border = activeConfig.actionButtonBorder,
                                     onClick = {
                                         val intent = Intent(context, MainActivity::class.java).apply {
-                                           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                            action = Intent.ACTION_MAIN
+                                            addCategory(Intent.CATEGORY_LAUNCHER)
+                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                                         }
                                         context.startActivity(intent)
                                         onDismiss()
@@ -505,7 +495,7 @@ fun LightFloatingFolderView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f, fill = false),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isLoading && pinnedApps.isEmpty()) {
@@ -538,10 +528,10 @@ fun LightFloatingFolderView(
                                 )
                             }
                         } else {
-                            // Fluid, high-performance LazyVerticalGrid
+                            // Fluid, high-performance LazyVerticalGrid hugging content up to maxHeightDp
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(activeConfig.gridColumns),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -554,9 +544,12 @@ fun LightFloatingFolderView(
                                             appInfo = appInfo,
                                             themeConfig = activeConfig,
                                             isLaunching = launchingPkg == appInfo.packageName,
+                                            enabled = launchingPkg == null,
                                             onClick = {
-                                                launchingPkg = appInfo.packageName
-                                                onAppClick(appInfo)
+                                                if (launchingPkg == null) {
+                                                    launchingPkg = appInfo.packageName
+                                                    onAppClick(appInfo)
+                                                }
                                             }
                                         )
                                     }
@@ -578,13 +571,14 @@ fun LightFolderAppGridItem(
     appInfo: AppInfo,
     themeConfig: FloatingThemeConfig,
     isLaunching: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag("floating_item_${appInfo.packageName}")
     ) {
@@ -597,21 +591,10 @@ fun LightFolderAppGridItem(
                 modifier = Modifier.size(themeConfig.iconTileSizeDp.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val bitmap = remember(appInfo.packageName) {
-                        AppIconCache.get(appInfo.packageName)
-                    }
+                    val bitmap = rememberAppIconBitmap(appInfo.packageName, isPinned = true)
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
-                            contentDescription = appInfo.appName,
-                            modifier = Modifier
-                                .size(themeConfig.iconSizeDp.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                            contentScale = ContentScale.Fit
-                        )
-                    } else if (appInfo.icon != null && appInfo.icon is BitmapDrawable) {
-                        Image(
-                            bitmap = appInfo.icon.bitmap.asImageBitmap(),
                             contentDescription = appInfo.appName,
                             modifier = Modifier
                                 .size(themeConfig.iconSizeDp.dp)
@@ -629,13 +612,19 @@ fun LightFolderAppGridItem(
                 }
             }
 
-            // Status indicator dot
+            // Status indicator dot with background-aware WCAG contrast
+            val isDarkFloatingBg = themeConfig.statusBorderColor.luminance() < 0.5f
+            val dotColor = if (isDarkFloatingBg) {
+                if (appInfo.isFrozen) StatusDotFrozenDark else StatusDotActiveDark
+            } else {
+                if (appInfo.isFrozen) StatusDotFrozenLight else StatusDotActiveLight
+            }
             Box(
                 modifier = Modifier
                     .size(10.5.dp)
                     .align(Alignment.TopEnd)
                     .clip(CircleShape)
-                    .background(if (appInfo.isFrozen) StatusRed else StatusGreen)
+                    .background(dotColor)
                     .border(1.5.dp, themeConfig.statusBorderColor, CircleShape)
             )
 
@@ -659,14 +648,8 @@ fun LightFolderAppGridItem(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        val displayName = if (appInfo.appName.length > 12) {
-            appInfo.appName.take(11) + "…"
-        } else {
-            appInfo.appName
-        }
-
         Text(
-            text = displayName,
+            text = appInfo.appName,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,

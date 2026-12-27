@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -46,10 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.ui.theme.ActiveBadgeBg
+import com.studio.shizutools.ui.theme.ActiveBadgeBgDark
 import com.studio.shizutools.ui.theme.ActiveBadgeText
+import com.studio.shizutools.ui.theme.ActiveBadgeTextDark
 import com.studio.shizutools.ui.theme.FrozenBadgeBg
+import com.studio.shizutools.ui.theme.FrozenBadgeBgDark
 import com.studio.shizutools.ui.theme.FrozenBadgeText
-import com.studio.shizutools.util.AppIconCache
+import com.studio.shizutools.ui.theme.FrozenBadgeTextDark
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,18 +64,8 @@ fun AppItemCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val iconBitmap = remember(appInfo.packageName) {
-        AppIconCache.get(appInfo.packageName) ?: run {
-            try {
-                val d = context.packageManager.getApplicationIcon(appInfo.packageName)
-                val bmp = AppIconCache.drawableToBitmap(d)
-                AppIconCache.put(appInfo.packageName, bmp)
-                bmp
-            } catch (e: Exception) {
-                null
-            }
-        }
-    }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val iconBitmap = rememberAppIconBitmap(appInfo.packageName, isPinned = appInfo.isPinned)
 
     Card(
         modifier = modifier
@@ -139,8 +133,16 @@ fun AppItemCard(
 
                     // Status badge
                     val isFrozen = appInfo.isFrozen
-                    val badgeBg = if (isFrozen) FrozenBadgeBg else ActiveBadgeBg
-                    val badgeText = if (isFrozen) FrozenBadgeText else ActiveBadgeText
+                    val badgeBg = if (isDark) {
+                        if (isFrozen) FrozenBadgeBgDark else ActiveBadgeBgDark
+                    } else {
+                        if (isFrozen) FrozenBadgeBg else ActiveBadgeBg
+                    }
+                    val badgeText = if (isDark) {
+                        if (isFrozen) FrozenBadgeTextDark else ActiveBadgeTextDark
+                    } else {
+                        if (isFrozen) FrozenBadgeText else ActiveBadgeText
+                    }
                     val badgeLabel = if (isFrozen) "FROZEN" else "ACTIVE"
 
                     Surface(
@@ -205,8 +207,8 @@ fun AppItemCard(
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = MaterialTheme.colorScheme.primary,
                     checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                    uncheckedThumbColor = FrozenBadgeText,
-                    uncheckedTrackColor = FrozenBadgeBg
+                    uncheckedThumbColor = if (isDark) FrozenBadgeTextDark else FrozenBadgeText,
+                    uncheckedTrackColor = if (isDark) FrozenBadgeBgDark else FrozenBadgeBg
                 ),
                 modifier = Modifier.testTag("switch_freeze_${appInfo.packageName}")
             )

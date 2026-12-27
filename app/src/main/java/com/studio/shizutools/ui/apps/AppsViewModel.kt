@@ -1,18 +1,29 @@
 package com.studio.shizutools.ui.apps
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.studio.shizutools.data.repository.AppInfo
 import com.studio.shizutools.data.repository.AppManagerRepository
+import com.studio.shizutools.shizuku.ShizukuManager
+import com.studio.shizutools.util.PackageValidator
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class AppFilter {
@@ -23,7 +34,7 @@ data class AppsUiState(
     val searchQuery: String = "",
     val selectedFilter: AppFilter = AppFilter.ALL,
     val userAppsOnly: Boolean = true,
-    val appsList: List<AppInfo> = emptyList(),
+    val appsList: ImmutableList<AppInfo> = persistentListOf(),
     val totalCount: Int = 0,
     val enabledCount: Int = 0,
     val frozenCount: Int = 0,
@@ -33,6 +44,7 @@ data class AppsUiState(
     val actionMessage: String? = null
 )
 
+@OptIn(FlowPreview::class)
 class AppsViewModel(
     private val repository: AppManagerRepository
 ) : ViewModel() {
@@ -40,38 +52,54 @@ class AppsViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val debouncedSearchQuery: Flow<String> = _searchQuery
+        .debounce { query -> if (query.isEmpty()) 0L else 120L }
+
     private val _selectedFilter = MutableStateFlow(AppFilter.ALL)
     val selectedFilter: StateFlow<AppFilter> = _selectedFilter.asStateFlow()
 
     private val _userAppsOnly = MutableStateFlow(true)
     val userAppsOnly: StateFlow<Boolean> = _userAppsOnly.asStateFlow()
 
-    private val _rawAppsList = MutableStateFlow<List<AppInfo>>(emptyList())
+    private val _pendingPinOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _processingPackages = MutableStateFlow<Set<String>>(emptySet())
-    private val _isLoading = MutableStateFlow(true)
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     val uiState: StateFlow<AppsUiState> = combine(
-        _searchQuery,
+        debouncedSearchQuery,
         _selectedFilter,
         _userAppsOnly,
-        _rawAppsList,
+        repository.cachedAppsFlow.map { it to true }.onStart { emit(emptyList<AppInfo>() to false) },
+        _pendingPinOverrides,
         _processingPackages,
-        _isLoading,
+        repository.isSyncing,
         _actionMessage
     ) { args: Array<Any?> ->
         val query = (args[0] as? String) ?: ""
         val filter = (args[1] as? AppFilter) ?: AppFilter.ALL
         val onlyUser = (args[2] as? Boolean) ?: true
         @Suppress("UNCHECKED_CAST")
-        val apps = (args[3] as? List<AppInfo>) ?: emptyList()
+        val appsEmission = args[3] as? Pair<List<AppInfo>, Boolean> ?: (emptyList<AppInfo>() to false)
+        val rawApps = appsEmission.first
+        val hasDbEmitted = appsEmission.second
         @Suppress("UNCHECKED_CAST")
-        val processing = (args[4] as? Set<String>) ?: emptySet()
-        val loading = (args[5] as? Boolean) ?: false
-        val message = args[6] as? String
+        val pinOverrides = (args[4] as? Map<String, Boolean>) ?: emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        val processing = (args[5] as? Set<String>) ?: emptySet()
+        val isSyncing = (args[6] as? Boolean) ?: false
+        val message = args[7] as? String
 
-        val baseApps = if (onlyUser) apps.filter { !it.isSystemApp || it.isPinned || it.isFrozen } else apps
+        val resolvedApps = if (pinOverrides.isEmpty()) {
+            rawApps
+        } else {
+            rawApps.map { app ->
+                val override = pinOverrides[app.packageName]
+                if (override != null && override != app.isPinned) app.copy(isPinned = override) else app
+            }
+        }
+
+        val baseApps = if (onlyUser) resolvedApps.filter { !it.isSystemApp || it.isPinned || it.isFrozen } else resolvedApps
 
         val total = baseApps.size
         val enabled = baseApps.count { !it.isFrozen }
@@ -91,7 +119,7 @@ class AppsViewModel(
             }
 
             matchesSearch && matchesFilter
-        }
+        }.toImmutableList()
 
         AppsUiState(
             searchQuery = query,
@@ -102,30 +130,20 @@ class AppsViewModel(
             enabledCount = enabled,
             frozenCount = frozen,
             pinnedCount = pinned,
-            isLoading = loading,
+            isLoading = !hasDbEmitted || (isSyncing && rawApps.isEmpty()),
             processingPackages = processing,
             actionMessage = message
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = AppsUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = AppsUiState()
+        )
 
     init {
-        loadAppsAndObserveCache()
-    }
-
-    private fun loadAppsAndObserveCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.initAndPreloadAppsCache()
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.cachedAppsFlow.collect { appsWithState ->
-                _rawAppsList.value = appsWithState
-                _isLoading.value = false
-            }
-        }
+        repository.initAndPreloadAppsCache()
     }
 
     fun onSearchQueryChange(newQuery: String) {
@@ -140,27 +158,48 @@ class AppsViewModel(
         _userAppsOnly.value = !_userAppsOnly.value
     }
 
-    fun toggleFreeze(app: AppInfo) {
+    fun toggleFreeze(app: AppInfo, allowCritical: Boolean = false) {
+        if (!app.isFrozen &&
+            (app.isCritical || PackageValidator.isCriticalPackage(app.packageName)) &&
+            !allowCritical
+        ) {
+            _actionMessage.value = "${app.appName} is a critical system package. Confirm freeze in the safety dialog."
+            return
+        }
+
+        if (!ShizukuManager.isServiceRunning.value || !ShizukuManager.hasPermission.value) {
+            _actionMessage.value = "Shizuku/Shevery service is not active or permission not granted."
+            return
+        }
+
         val pkg = app.packageName
+        if (pkg in _processingPackages.value) {
+            return
+        }
+
         val targetFrozenState = !app.isFrozen
+        _processingPackages.update { it + pkg }
 
-        // Silently execute freeze update asynchronously in background on Dispatchers.IO
         viewModelScope.launch(Dispatchers.IO) {
-            repository.updateAppFreezeInRam(pkg, targetFrozenState)
+            try {
+                repository.updateAppFreezeInRam(pkg, targetFrozenState)
 
-            val success = if (targetFrozenState) {
-                repository.freezeApp(app.packageName, app.appName)
-            } else {
-                repository.unfreezeApp(app.packageName, app.appName)
-            }
+                val success = if (targetFrozenState) {
+                    repository.freezeApp(app.packageName, app.appName)
+                } else {
+                    repository.unfreezeApp(app.packageName, app.appName)
+                }
 
-            if (success) {
-                val action = if (targetFrozenState) "Frozen" else "Unfrozen"
-                _actionMessage.value = "${app.appName} $action successfully"
-            } else {
-                // Revert optimistic change on failure
-                repository.updateAppFreezeInRam(pkg, app.isFrozen)
-                _actionMessage.value = "Failed to update ${app.appName}. Check Shizuku status."
+                if (success) {
+                    val action = if (targetFrozenState) "Frozen" else "Unfrozen"
+                    _actionMessage.value = "${app.appName} $action successfully"
+                } else {
+                    // Revert optimistic change on failure
+                    repository.updateAppFreezeInRam(pkg, app.isFrozen)
+                    _actionMessage.value = "Failed to update ${app.appName}. Check Shizuku status."
+                }
+            } finally {
+                _processingPackages.update { it - pkg }
             }
         }
     }
@@ -169,15 +208,16 @@ class AppsViewModel(
         val pkg = app.packageName
         val targetPinnedState = !app.isPinned
 
-        // Optimistic update
-        _rawAppsList.value = _rawAppsList.value.map {
-            if (it.packageName == pkg) it.copy(isPinned = targetPinnedState) else it
-        }
+        _pendingPinOverrides.update { it + (pkg to targetPinnedState) }
 
         viewModelScope.launch(Dispatchers.IO) {
-            repository.togglePinApp(app.packageName, app.isPinned)
-            val action = if (targetPinnedState) "pinned to Home" else "unpinned from Home"
-            _actionMessage.value = "${app.appName} $action"
+            try {
+                repository.togglePinApp(pkg, app.isPinned)
+                val action = if (targetPinnedState) "pinned to Home" else "unpinned from Home"
+                _actionMessage.value = "${app.appName} $action"
+            } finally {
+                _pendingPinOverrides.update { it - pkg }
+            }
         }
     }
 

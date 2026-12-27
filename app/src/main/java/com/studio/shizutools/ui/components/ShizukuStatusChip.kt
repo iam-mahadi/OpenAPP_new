@@ -20,8 +20,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.studio.shizutools.ui.theme.StatusGreen
-import com.studio.shizutools.ui.theme.StatusRed
+import com.studio.shizutools.ui.theme.adaptiveStatusGreen
+import com.studio.shizutools.ui.theme.adaptiveStatusRed
 
 @Composable
 fun ShizukuStatusChip(
@@ -32,9 +32,9 @@ fun ShizukuStatusChip(
 ) {
     val isOk = isRunning && hasPermission
     val dotColor = when {
-        isOk -> StatusGreen
+        isOk -> adaptiveStatusGreen()
         isRunning -> MaterialTheme.colorScheme.tertiary
-        else -> StatusRed
+        else -> adaptiveStatusRed()
     }
 
     Surface(

@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,15 +61,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.studio.shizutools.data.preferences.FloatingThemeConfig
 import com.studio.shizutools.data.preferences.UserSettings
-import com.studio.shizutools.ui.theme.StatusGreen
+import com.studio.shizutools.ui.theme.StatusDotActiveDark
+import com.studio.shizutools.ui.theme.StatusDotActiveLight
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,52 +95,71 @@ fun FloatingThemeSettingsCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val activeConfig = remember(
-        settings.floatingThemePreset,
-        settings.floatingUseDynamicWallpaperColor,
-        settings.floatingCustomBgColor,
-        settings.floatingBgOpacity,
-        settings.floatingScrimDim,
-        settings.floatingWindowWidthDp,
-        settings.floatingMaxHeightDp,
-        settings.floatingIconScaleDp,
-        settings.floatingGridColumns,
-        settings.floatingHeaderTitle,
-        settings.floatingShowSubtitle,
-        settings.floatingSubtitleText,
-        settings.floatingHeaderLayout,
-        settings.floatingCardPaddingDp
-    ) {
-        FloatingThemeConfig.createConfig(
-            presetId = settings.floatingThemePreset,
-            context = context,
-            useDynamicWallpaperColor = settings.floatingUseDynamicWallpaperColor,
-            customBgColor = settings.floatingCustomBgColor,
-            customOpacity = settings.floatingBgOpacity,
-            customScrimDim = settings.floatingScrimDim,
-            customWidthDp = settings.floatingWindowWidthDp,
-            customMaxHeightDp = settings.floatingMaxHeightDp,
-            customIconTileDp = settings.floatingIconScaleDp,
-            customColumns = settings.floatingGridColumns,
-            headerTitle = settings.floatingHeaderTitle,
-            showSubtitle = settings.floatingShowSubtitle,
-            subtitleText = settings.floatingSubtitleText,
-            headerLayout = settings.floatingHeaderLayout,
-            cardPaddingDp = settings.floatingCardPaddingDp
-        )
-    }
-
     var selectedTab by remember {
         mutableIntStateOf(if (settings.floatingThemePreset == FloatingThemeConfig.PRESET_CUSTOM) 1 else 0)
     }
+    LaunchedEffect(settings.floatingThemePreset) {
+        selectedTab = if (settings.floatingThemePreset == FloatingThemeConfig.PRESET_CUSTOM) 1 else 0
+    }
 
-    // Local buffered slider states to prevent DataStore disk writes on every drag frame
+    // Local buffered slider & text states to prevent DataStore disk writes on every drag frame / keystroke
     var localMaxHeight by remember(settings.floatingMaxHeightDp) { mutableIntStateOf(settings.floatingMaxHeightDp) }
     var localOpacity by remember(settings.floatingBgOpacity) { mutableStateOf(settings.floatingBgOpacity) }
     var localWindowWidth by remember(settings.floatingWindowWidthDp) { mutableIntStateOf(settings.floatingWindowWidthDp) }
     var localIconScale by remember(settings.floatingIconScaleDp) { mutableIntStateOf(settings.floatingIconScaleDp) }
     var localCardPadding by remember(settings.floatingCardPaddingDp) { mutableIntStateOf(settings.floatingCardPaddingDp) }
     var localScrimDim by remember(settings.floatingScrimDim) { mutableStateOf(settings.floatingScrimDim) }
+    var localHeaderTitle by remember(settings.floatingHeaderTitle) { mutableStateOf(settings.floatingHeaderTitle) }
+    var localSubtitleText by remember(settings.floatingSubtitleText) { mutableStateOf(settings.floatingSubtitleText) }
+
+    LaunchedEffect(localHeaderTitle) {
+        if (localHeaderTitle != settings.floatingHeaderTitle) {
+            delay(300L)
+            onHeaderTitleChanged(localHeaderTitle)
+        }
+    }
+
+    LaunchedEffect(localSubtitleText) {
+        if (localSubtitleText != settings.floatingSubtitleText) {
+            delay(300L)
+            onSubtitleTextChanged(localSubtitleText)
+        }
+    }
+
+    val activeConfig = remember(
+        settings.floatingThemePreset,
+        settings.floatingUseDynamicWallpaperColor,
+        settings.floatingCustomBgColor,
+        localOpacity,
+        localScrimDim,
+        localWindowWidth,
+        localMaxHeight,
+        localIconScale,
+        settings.floatingGridColumns,
+        localHeaderTitle,
+        settings.floatingShowSubtitle,
+        localSubtitleText,
+        settings.floatingHeaderLayout,
+        localCardPadding
+    ) {
+        FloatingThemeConfig.createConfig(
+            presetId = settings.floatingThemePreset,
+            context = context,
+            useDynamicWallpaperColor = settings.floatingUseDynamicWallpaperColor,
+            customBgColor = settings.floatingCustomBgColor,
+            customOpacity = localOpacity,
+            customScrimDim = localScrimDim,
+            customWidthDp = localWindowWidth,
+            customMaxHeightDp = localMaxHeight,
+            customIconTileDp = localIconScale,
+            customColumns = settings.floatingGridColumns,
+            headerTitle = localHeaderTitle,
+            showSubtitle = settings.floatingShowSubtitle,
+            subtitleText = localSubtitleText,
+            headerLayout = settings.floatingHeaderLayout,
+            cardPaddingDp = localCardPadding
+        )
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -191,174 +214,195 @@ fun FloatingThemeSettingsCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Container simulating phone wallpaper background
+            // Container simulating phone wallpaper background + live backdrop scrim dim
+            val previewScale = 0.72f
+            val scaledCardWidth = (activeConfig.windowWidthDp * previewScale).dp
+            val scaledCardMaxHeight = (activeConfig.maxHeightDp * 0.56f).dp
+            val scaledPadding = (activeConfig.cardPaddingDp * previewScale).dp
+            val scaledTileSize = (activeConfig.iconTileSizeDp * previewScale).dp
+            val scaledIconSize = (activeConfig.iconSizeDp * previewScale).dp
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF0F172A))
-                    .padding(vertical = 14.dp, horizontal = 10.dp),
+                    .background(Color(0xFF1E293B)),
                 contentAlignment = Alignment.Center
             ) {
-                Card(
+                Box(
                     modifier = Modifier
-                        .widthIn(max = 280.dp)
-                        .fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                    border = activeConfig.cardBorder,
-                    elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+                        .fillMaxWidth()
+                        .background(activeConfig.scrimColor)
+                        .padding(vertical = 14.dp, horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
+                    Card(
                         modifier = Modifier
+                            .widthIn(max = scaledCardWidth)
                             .fillMaxWidth()
-                            .background(activeConfig.backgroundBrush)
-                            .padding(12.dp)
+                            .heightIn(max = scaledCardMaxHeight),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        border = activeConfig.cardBorder,
+                        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
                     ) {
-                        Column {
-                            // Mini Header
-                            if (activeConfig.headerLayout != "MINIMAL") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(activeConfig.backgroundBrush)
+                                .padding(scaledPadding)
+                        ) {
+                            Column {
+                                // Mini Header
+                                if (activeConfig.headerLayout != "MINIMAL") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.FolderSpecial,
+                                                contentDescription = null,
+                                                tint = activeConfig.accentColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = activeConfig.headerTitleText,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = activeConfig.titleColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (activeConfig.showSubtitle) {
+                                                    Text(
+                                                        text = activeConfig.subtitleText,
+                                                        fontSize = 9.sp,
+                                                        color = activeConfig.subtitleColor,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = activeConfig.accentColor.copy(alpha = 0.20f),
+                                                modifier = Modifier.padding(start = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "6",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = activeConfig.accentColor,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = activeConfig.actionButtonBg,
+                                                border = activeConfig.actionButtonBorder,
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.OpenInFull,
+                                                        contentDescription = null,
+                                                        tint = activeConfig.actionButtonIconColor,
+                                                        modifier = Modifier.size(9.dp)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = activeConfig.actionButtonBg,
+                                                border = activeConfig.actionButtonBorder,
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = null,
+                                                        tint = activeConfig.actionButtonIconColor,
+                                                        modifier = Modifier.size(9.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(activeConfig.dividerBrush)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+
+                                // Mini App Grid reflecting scaled iconTileSizeDp & gridColumns
+                                val dummyApps = listOf("Chrome", "Maps", "Photos", "Gmail", "Camera", "Music")
+                                val previewColumns = activeConfig.gridColumns
+                                val rows = dummyApps.take(if (previewColumns == 4) 4 else 3)
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.SpaceAround
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.FolderSpecial,
-                                            contentDescription = null,
-                                            tint = activeConfig.accentColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Column {
+                                    rows.forEach { appName ->
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(2.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = activeConfig.tileBackgroundColor,
+                                                    border = activeConfig.tileBorder,
+                                                    modifier = Modifier.size(scaledTileSize)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.AutoAwesome,
+                                                            contentDescription = null,
+                                                            tint = activeConfig.accentColor,
+                                                            modifier = Modifier.size(scaledIconSize * 0.65f)
+                                                        )
+                                                    }
+                                                }
+                                                val previewDotColor = if (activeConfig.statusBorderColor.luminance() < 0.5f) {
+                                                    StatusDotActiveDark
+                                                } else {
+                                                    StatusDotActiveLight
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .align(Alignment.TopEnd)
+                                                        .clip(CircleShape)
+                                                        .background(previewDotColor)
+                                                        .border(1.dp, activeConfig.statusBorderColor, CircleShape)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(3.dp))
                                             Text(
-                                                text = activeConfig.headerTitleText,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
+                                                text = appName,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Medium,
                                                 color = activeConfig.titleColor,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (activeConfig.showSubtitle) {
-                                                Text(
-                                                    text = activeConfig.subtitleText,
-                                                    fontSize = 9.sp,
-                                                    color = activeConfig.subtitleColor,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
                                         }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = activeConfig.accentColor.copy(alpha = 0.20f),
-                                            modifier = Modifier.padding(start = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = "6",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = activeConfig.accentColor,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = activeConfig.actionButtonBg,
-                                            border = activeConfig.actionButtonBorder,
-                                            modifier = Modifier.size(20.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.OpenInFull,
-                                                    contentDescription = null,
-                                                    tint = activeConfig.actionButtonIconColor,
-                                                    modifier = Modifier.size(9.dp)
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = activeConfig.actionButtonBg,
-                                            border = activeConfig.actionButtonBorder,
-                                            modifier = Modifier.size(20.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = null,
-                                                    tint = activeConfig.actionButtonIconColor,
-                                                    modifier = Modifier.size(9.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(activeConfig.dividerBrush)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-
-                            // Mini App Grid
-                            val dummyApps = listOf("Chrome", "Maps", "Photos", "Gmail", "Camera", "Music")
-                            val previewColumns = activeConfig.gridColumns
-                            val rows = dummyApps.take(if (previewColumns == 4) 4 else 3)
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceAround
-                            ) {
-                                rows.forEach { appName ->
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.padding(2.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = activeConfig.tileBackgroundColor,
-                                                border = activeConfig.tileBorder,
-                                                modifier = Modifier.size(38.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.AutoAwesome,
-                                                        contentDescription = null,
-                                                        tint = activeConfig.accentColor,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .align(Alignment.TopEnd)
-                                                    .clip(CircleShape)
-                                                    .background(StatusGreen)
-                                                    .border(1.dp, activeConfig.statusBorderColor, CircleShape)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = appName,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = activeConfig.titleColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
@@ -606,8 +650,8 @@ fun FloatingThemeSettingsCard(
                         }
 
                         OutlinedTextField(
-                            value = settings.floatingHeaderTitle,
-                            onValueChange = onHeaderTitleChanged,
+                            value = localHeaderTitle,
+                            onValueChange = { localHeaderTitle = it },
                             label = { Text("Header Title") },
                             singleLine = true,
                             modifier = Modifier
@@ -633,8 +677,8 @@ fun FloatingThemeSettingsCard(
 
                         if (settings.floatingShowSubtitle) {
                             OutlinedTextField(
-                                value = settings.floatingSubtitleText,
-                                onValueChange = onSubtitleTextChanged,
+                                value = localSubtitleText,
+                                onValueChange = { localSubtitleText = it },
                                 label = { Text("Subtitle Hint Text") },
                                 singleLine = true,
                                 modifier = Modifier
@@ -678,10 +722,16 @@ fun FloatingThemeSettingsCard(
                         ) {
                             FloatingThemeConfig.CUSTOM_PALETTE_COLORS.forEach { (colorLong, colorName) ->
                                 val isColorSelected = settings.floatingCustomBgColor == colorLong
+                                val swatchColor = Color(colorLong)
+                                val checkmarkTint = FloatingThemeConfig.selectHighContrastForeground(
+                                    background = swatchColor,
+                                    darkOption = Color(0xFF0F172A),
+                                    lightOption = Color(0xFFF8FAFC)
+                                )
                                 Surface(
                                     onClick = { onCustomBgColorSelected(colorLong) },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color(colorLong),
+                                    color = swatchColor,
                                     border = BorderStroke(
                                         if (isColorSelected) 2.5.dp else 1.dp,
                                         if (isColorSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.2f)
@@ -695,7 +745,7 @@ fun FloatingThemeSettingsCard(
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = colorName,
-                                                tint = if (colorLong == 0xFFF1F5F9 || colorLong == 0xFFEDE9FE) Color.Black else Color.White,
+                                                tint = checkmarkTint,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }

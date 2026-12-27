@@ -1,6 +1,7 @@
 package com.studio.shizutools.ui.settings
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.ViewModel
@@ -11,6 +12,10 @@ import com.studio.shizutools.data.db.FreezeHistoryDao
 import com.studio.shizutools.data.db.FreezeHistoryEntity
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.preferences.UserSettings
+import com.studio.shizutools.util.FloatingFastConfig
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +26,7 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val userSettings: UserSettings = UserSettings(),
-    val freezeHistoryList: List<FreezeHistoryEntity> = emptyList(),
+    val freezeHistoryList: ImmutableList<FreezeHistoryEntity> = persistentListOf(),
     val latestBackup: BackupManager.BackupSummary? = null,
     val backupMessage: String? = null,
     val isOperationInProgress: Boolean = false,
@@ -29,9 +34,13 @@ data class SettingsUiState(
 )
 
 class SettingsViewModel(
+    context: Context,
     private val preferencesRepository: UserPreferencesRepository,
     private val freezeHistoryDao: FreezeHistoryDao
 ) : ViewModel() {
+
+    private val appContext = context.applicationContext
+    private val initialThemeMode = FloatingFastConfig.get(appContext).themeMode
 
     private val _latestBackup = MutableStateFlow<BackupManager.BackupSummary?>(null)
     private val _backupMessage = MutableStateFlow<String?>(null)
@@ -50,8 +59,8 @@ class SettingsViewModel(
         )
     ) { args: Array<Any?> ->
         SettingsUiState(
-            userSettings = args[0] as? UserSettings ?: UserSettings(),
-            freezeHistoryList = args[1] as? List<FreezeHistoryEntity> ?: emptyList(),
+            userSettings = args[0] as? UserSettings ?: UserSettings(themeMode = initialThemeMode),
+            freezeHistoryList = (args[1] as? List<FreezeHistoryEntity> ?: emptyList()).toImmutableList(),
             latestBackup = args[2] as? BackupManager.BackupSummary,
             backupMessage = args[3] as? String,
             isOperationInProgress = args[4] as? Boolean ?: false,
@@ -60,21 +69,21 @@ class SettingsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = SettingsUiState()
+        initialValue = SettingsUiState(userSettings = UserSettings(themeMode = initialThemeMode))
     )
 
-    fun loadInitialState(context: Context) {
+    fun loadInitialState() {
         viewModelScope.launch {
-            checkBatteryOptimization(context)
-            _latestBackup.value = BackupManager.getLatestSnapshotSummary(context)
+            checkBatteryOptimization()
+            _latestBackup.value = BackupManager.getLatestSnapshotSummary(appContext)
         }
     }
 
-    fun checkBatteryOptimization(context: Context) {
+    fun checkBatteryOptimization() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                _isBatteryOptimizationIgnored.value = pm.isIgnoringBatteryOptimizations(context.packageName)
+                val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+                _isBatteryOptimizationIgnored.value = pm.isIgnoringBatteryOptimizations(appContext.packageName)
             } else {
                 _isBatteryOptimizationIgnored.value = true
             }
@@ -83,10 +92,10 @@ class SettingsViewModel(
         }
     }
 
-    fun createBackup(context: Context) {
+    fun createBackup() {
         viewModelScope.launch {
             _isOperationInProgress.value = true
-            val result = BackupManager.createSnapshotBackup(context)
+            val result = BackupManager.createSnapshotBackup(appContext)
             _isOperationInProgress.value = false
             result.onSuccess { summary ->
                 _latestBackup.value = summary
@@ -97,30 +106,58 @@ class SettingsViewModel(
         }
     }
 
-    fun restoreBackup(context: Context) {
+    fun restoreBackup() {
         viewModelScope.launch {
             _isOperationInProgress.value = true
-            val result = BackupManager.restoreSnapshotBackup(context)
+            val result = BackupManager.restoreSnapshotBackup(appContext)
             _isOperationInProgress.value = false
             result.onSuccess { msg ->
                 _backupMessage.value = msg
-                _latestBackup.value = BackupManager.getLatestSnapshotSummary(context)
+                _latestBackup.value = BackupManager.getLatestSnapshotSummary(appContext)
             }.onFailure { err ->
                 _backupMessage.value = "Restore failed: ${err.localizedMessage ?: "Unknown error"}"
             }
         }
     }
 
-    fun restoreFromJson(context: Context, json: String) {
+    fun restoreFromJson(json: String) {
         viewModelScope.launch {
             _isOperationInProgress.value = true
-            val result = BackupManager.restoreFromJson(context, json)
+            val result = BackupManager.restoreFromJson(appContext, json)
             _isOperationInProgress.value = false
             result.onSuccess { msg ->
                 _backupMessage.value = msg
-                _latestBackup.value = BackupManager.getLatestSnapshotSummary(context)
+                _latestBackup.value = BackupManager.getLatestSnapshotSummary(appContext)
             }.onFailure { err ->
                 _backupMessage.value = "JSON Restore failed: ${err.localizedMessage ?: "Invalid format"}"
+            }
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            _isOperationInProgress.value = true
+            val result = BackupManager.exportToUri(appContext, uri)
+            _isOperationInProgress.value = false
+            result.onSuccess {
+                _latestBackup.value = BackupManager.getLatestSnapshotSummary(appContext)
+                _backupMessage.value = "Backup exported to file successfully!"
+            }.onFailure { err ->
+                _backupMessage.value = "Export failed: ${err.localizedMessage ?: "Unknown error"}"
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _isOperationInProgress.value = true
+            val result = BackupManager.importFromUri(appContext, uri)
+            _isOperationInProgress.value = false
+            result.onSuccess { msg ->
+                _backupMessage.value = msg
+                _latestBackup.value = BackupManager.getLatestSnapshotSummary(appContext)
+            }.onFailure { err ->
+                _backupMessage.value = "Import failed: ${err.localizedMessage ?: "Invalid file"}"
             }
         }
     }
@@ -128,9 +165,9 @@ class SettingsViewModel(
     private val _dryRunPreview = MutableStateFlow<BackupManager.DryRunRestorePreview?>(null)
     val dryRunPreview: StateFlow<BackupManager.DryRunRestorePreview?> = _dryRunPreview.asStateFlow()
 
-    fun requestDryRunPreview(context: Context, json: String? = null) {
+    fun requestDryRunPreview(json: String? = null) {
         viewModelScope.launch {
-            val preview = BackupManager.previewRestore(context, json)
+            val preview = BackupManager.previewRestore(appContext, json)
             _dryRunPreview.value = preview
         }
     }
@@ -264,12 +301,13 @@ class SettingsViewModel(
     }
 
     class Factory(
+        private val context: Context,
         private val preferencesRepository: UserPreferencesRepository,
         private val freezeHistoryDao: FreezeHistoryDao
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(preferencesRepository, freezeHistoryDao) as T
+            return SettingsViewModel(context.applicationContext, preferencesRepository, freezeHistoryDao) as T
         }
     }
 }

@@ -2,7 +2,12 @@ package com.studio.shizutools.ui.apps
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +73,7 @@ fun AppsScreen(
     viewModel: AppsViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var appPendingFreezeWarning by remember { mutableStateOf<AppInfo?>(null) }
 
@@ -111,7 +117,7 @@ fun AppsScreen(
                         val target = appPendingFreezeWarning
                         appPendingFreezeWarning = null
                         if (target != null) {
-                            viewModel.toggleFreeze(target)
+                            viewModel.toggleFreeze(target, allowCritical = true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -143,7 +149,9 @@ fun AppsScreen(
                         fontSize = 20.sp
                     )
                 },
-                windowInsets = WindowInsets.statusBars,
+                windowInsets = WindowInsets.statusBars.union(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                ),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -154,10 +162,11 @@ fun AppsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         ) {
             // 1. Search Bar
             OutlinedTextField(
-                value = uiState.searchQuery,
+                value = searchQuery,
                 onValueChange = { viewModel.onSearchQueryChange(it) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -168,7 +177,7 @@ fun AppsScreen(
                     Icon(imageVector = Icons.Default.Search, contentDescription = "Search")
                 },
                 trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
+                    if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
                             Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear")
                         }
