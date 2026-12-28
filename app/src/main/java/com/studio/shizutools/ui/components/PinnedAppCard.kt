@@ -5,12 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,10 +62,9 @@ import com.studio.shizutools.ui.theme.StatusDotFrozenLight
 
 /**
  * Compact single-row Material 3 card for pinned apps with dedicated play button,
- * corner high-contrast status indicator dot, package copy on long-press,
+ * corner high-contrast status indicator dot, drag-handle reordering,
  * and modern M3 ModalBottomSheet for one-handed 48dp+ actions.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PinnedAppCard(
     appInfo: AppInfo,
@@ -77,7 +74,6 @@ fun PinnedAppCard(
     dragHandleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     // Async IO-backed icon retrieval with Frame-0 RAM LruCache hit (pinned tier)
@@ -104,15 +100,7 @@ fun PinnedAppCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(
-                    onClick = onTempLaunch,
-                    onLongClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("Package Name", appInfo.packageName)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, "Copied: ${appInfo.packageName}", Toast.LENGTH_SHORT).show()
-                    }
-                )
+                .clickable(onClick = onTempLaunch)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

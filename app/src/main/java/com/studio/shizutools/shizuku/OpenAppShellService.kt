@@ -3,6 +3,7 @@ package com.studio.shizutools.shizuku
 import android.os.Process
 import android.util.Log
 import com.studio.shizutools.util.PackageValidator
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
@@ -54,7 +55,15 @@ class OpenAppShellService : IOpenAppShellService.Stub() {
             }.apply { start() }
             val output = proc.inputStream.bufferedReader().use { it.readText() }
             errThread.join(2_000L)
-            proc.waitFor()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val finished = proc.waitFor(RECENTS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                if (!finished) {
+                    Log.w(TAG, "dumpsys activity recents timed out after ${RECENTS_TIMEOUT_SECONDS}s")
+                    proc.destroyForcibly()
+                }
+            } else {
+                proc.waitFor()
+            }
             output
         } catch (t: Throwable) {
             Log.e(TAG, "Error reading recents dump", t)
@@ -74,7 +83,17 @@ class OpenAppShellService : IOpenAppShellService.Stub() {
             }.apply { start() }
             proc.inputStream.bufferedReader().use { it.readText() }
             errThread.join(2_000L)
-            proc.waitFor()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val finished = proc.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                if (!finished) {
+                    Log.w(TAG, "Command timed out after ${COMMAND_TIMEOUT_SECONDS}s: ${args.joinToString(" ")}")
+                    proc.destroyForcibly()
+                    return -1
+                }
+                proc.exitValue()
+            } else {
+                proc.waitFor()
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "Error executing command: ${args.joinToString(" ")}", t)
             -1
@@ -85,5 +104,7 @@ class OpenAppShellService : IOpenAppShellService.Stub() {
 
     companion object {
         private const val TAG = "OpenAppShellService"
+        private const val COMMAND_TIMEOUT_SECONDS = 8L
+        private const val RECENTS_TIMEOUT_SECONDS = 5L
     }
 }

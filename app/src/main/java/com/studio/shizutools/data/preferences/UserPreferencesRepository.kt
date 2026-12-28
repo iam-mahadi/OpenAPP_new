@@ -25,6 +25,7 @@ data class UserSettings(
     val showPersistentNotification: Boolean = true,
     val themeMode: String = "SYSTEM", // "SYSTEM", "DARK", "LIGHT"
     val optimizationProfile: String = "BALANCED", // "BALANCED", "AGGRESSIVE", "BATTERY_SAVER"
+    val freezeHistoryEnabled: Boolean = true,
     // Floating Window Theme & Customization Settings
     val floatingThemePreset: String = FloatingThemeConfig.PRESET_DYNAMIC_MONET,
     val floatingUseDynamicWallpaperColor: Boolean = true,
@@ -50,6 +51,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_PERSISTENT_NOTIFICATION = booleanPreferencesKey("show_persistent_notification")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val OPTIMIZATION_PROFILE = stringPreferencesKey("optimization_profile")
+        val FREEZE_HISTORY_ENABLED = booleanPreferencesKey("freeze_history_enabled")
 
         // Floating Window Theme Keys
         val FLOATING_THEME_PRESET = stringPreferencesKey("floating_theme_preset")
@@ -88,6 +90,7 @@ class UserPreferencesRepository(private val context: Context) {
                 showPersistentNotification = prefs[PreferencesKeys.SHOW_PERSISTENT_NOTIFICATION] ?: true,
                 themeMode = prefs[PreferencesKeys.THEME_MODE] ?: "SYSTEM",
                 optimizationProfile = prefs[PreferencesKeys.OPTIMIZATION_PROFILE] ?: "BALANCED",
+                freezeHistoryEnabled = prefs[PreferencesKeys.FREEZE_HISTORY_ENABLED] ?: true,
                 floatingThemePreset = prefs[PreferencesKeys.FLOATING_THEME_PRESET] ?: defaultPreset,
                 floatingUseDynamicWallpaperColor = prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] ?: (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
                 floatingCustomBgColor = prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] ?: 0xFFF1F5F9,
@@ -157,12 +160,15 @@ class UserPreferencesRepository(private val context: Context) {
         syncFastConfig(updated)
     }
 
-    private fun syncFastConfig(prefs: Preferences) {
-        val defaultPreset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            FloatingThemeConfig.PRESET_DYNAMIC_MONET
-        } else {
-            FloatingThemeConfig.PRESET_FROSTED_GLASS
+    suspend fun updateFreezeHistoryEnabled(enabled: Boolean) {
+        val updated = context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.FREEZE_HISTORY_ENABLED] = enabled
         }
+        syncFastConfig(updated)
+    }
+
+    private fun syncFastConfig(prefs: Preferences) {
+        val defaultPreset = FloatingThemeConfig.PRESET_DYNAMIC_MONET
         com.studio.shizutools.util.FloatingFastConfig.save(
             context,
             com.studio.shizutools.util.FloatingFastSnapshot(
@@ -178,10 +184,11 @@ class UserPreferencesRepository(private val context: Context) {
                 subtitleText = prefs[PreferencesKeys.FLOATING_SUBTITLE_TEXT] ?: "Auto-freezes after launch",
                 headerLayout = prefs[PreferencesKeys.FLOATING_HEADER_LAYOUT] ?: "STANDARD",
                 cardPaddingDp = prefs[PreferencesKeys.FLOATING_CARD_PADDING] ?: 16,
-                useDynamicColor = prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] ?: (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
+                useDynamicColor = prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] ?: true,
                 customBgColor = prefs[PreferencesKeys.FLOATING_CUSTOM_BG_COLOR] ?: 0xFFF1F5F9,
                 themeMode = prefs[PreferencesKeys.THEME_MODE] ?: "SYSTEM",
-                optimizationProfile = prefs[PreferencesKeys.OPTIMIZATION_PROFILE] ?: "BALANCED"
+                optimizationProfile = prefs[PreferencesKeys.OPTIMIZATION_PROFILE] ?: "BALANCED",
+                freezeHistoryEnabled = prefs[PreferencesKeys.FREEZE_HISTORY_ENABLED] ?: true
             )
         )
     }
@@ -292,6 +299,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[PreferencesKeys.SHOW_PERSISTENT_NOTIFICATION] = settings.showPersistentNotification
             prefs[PreferencesKeys.THEME_MODE] = settings.themeMode
             prefs[PreferencesKeys.OPTIMIZATION_PROFILE] = settings.optimizationProfile
+            prefs[PreferencesKeys.FREEZE_HISTORY_ENABLED] = settings.freezeHistoryEnabled
 
             prefs[PreferencesKeys.FLOATING_THEME_PRESET] = settings.floatingThemePreset
             prefs[PreferencesKeys.FLOATING_USE_DYNAMIC_WALLPAPER] = settings.floatingUseDynamicWallpaperColor
@@ -327,7 +335,8 @@ class UserPreferencesRepository(private val context: Context) {
                 useDynamicColor = settings.floatingUseDynamicWallpaperColor,
                 customBgColor = settings.floatingCustomBgColor,
                 themeMode = settings.themeMode,
-                optimizationProfile = settings.optimizationProfile
+                optimizationProfile = settings.optimizationProfile,
+                freezeHistoryEnabled = settings.freezeHistoryEnabled
             )
         )
     }

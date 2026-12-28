@@ -328,14 +328,19 @@ object ShizukuManager {
             return@withContext AdbResult(success = false, output = "", error = "Cannot freeze critical system package")
         }
         toggleMutex.withLock {
-            tryUserService { service ->
+            val userServiceRes = tryUserService { service ->
                 val code = service.setPackageEnabled(packageName, false)
                 if (code == 0) {
                     AdbResult(success = true, output = "", error = "")
                 } else {
                     AdbResult(success = false, output = "", error = "Exit code $code")
                 }
-            } ?: executeAdbArgs(arrayOf("pm", "disable-user", "--user", "0", packageName))
+            }
+            if (userServiceRes != null && userServiceRes.success) {
+                userServiceRes
+            } else {
+                executeAdbArgs(arrayOf("pm", "disable-user", "--user", "0", packageName))
+            }
         }
     }
 
@@ -344,14 +349,19 @@ object ShizukuManager {
             return@withContext AdbResult(success = false, output = "", error = "Invalid package name")
         }
         toggleMutex.withLock {
-            tryUserService { service ->
+            val userServiceRes = tryUserService { service ->
                 val code = service.setPackageEnabled(packageName, true)
                 if (code == 0) {
                     AdbResult(success = true, output = "", error = "")
                 } else {
                     AdbResult(success = false, output = "", error = "Exit code $code")
                 }
-            } ?: executeAdbArgs(arrayOf("pm", "enable", packageName))
+            }
+            if (userServiceRes != null && userServiceRes.success) {
+                userServiceRes
+            } else {
+                executeAdbArgs(arrayOf("pm", "enable", packageName))
+            }
         }
     }
 
@@ -363,14 +373,19 @@ object ShizukuManager {
             return@withContext AdbResult(success = false, output = "", error = "Cannot force-stop critical system package")
         }
         toggleMutex.withLock {
-            tryUserService { service ->
+            val userServiceRes = tryUserService { service ->
                 val code = service.forceStopPackage(packageName)
                 if (code == 0) {
                     AdbResult(success = true, output = "", error = "")
                 } else {
                     AdbResult(success = false, output = "", error = "Exit code $code")
                 }
-            } ?: executeAdbArgs(arrayOf("am", "force-stop", packageName))
+            }
+            if (userServiceRes != null && userServiceRes.success) {
+                userServiceRes
+            } else {
+                executeAdbArgs(arrayOf("am", "force-stop", packageName))
+            }
         }
     }
 

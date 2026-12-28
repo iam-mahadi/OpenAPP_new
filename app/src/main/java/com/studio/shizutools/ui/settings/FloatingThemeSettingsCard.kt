@@ -5,12 +5,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,10 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -68,11 +64,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import com.studio.shizutools.data.preferences.FloatingThemeConfig
 import com.studio.shizutools.data.preferences.UserSettings
 import com.studio.shizutools.ui.theme.StatusDotActiveDark
 import com.studio.shizutools.ui.theme.StatusDotActiveLight
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,7 +98,13 @@ fun FloatingThemeSettingsCard(
         selectedTab = if (settings.floatingThemePreset == FloatingThemeConfig.PRESET_CUSTOM) 1 else 0
     }
 
-    // Local buffered slider & text states to prevent DataStore disk writes on every drag frame / keystroke
+    // Ensure wallpaper dynamic color stays active when entering Floating Window Appearance
+    LaunchedEffect(settings.floatingUseDynamicWallpaperColor) {
+        if (!settings.floatingUseDynamicWallpaperColor) {
+            onUseDynamicWallpaperChanged(true)
+        }
+    }
+
     var localMaxHeight by remember(settings.floatingMaxHeightDp) { mutableIntStateOf(settings.floatingMaxHeightDp) }
     var localOpacity by remember(settings.floatingBgOpacity) { mutableStateOf(settings.floatingBgOpacity) }
     var localWindowWidth by remember(settings.floatingWindowWidthDp) { mutableIntStateOf(settings.floatingWindowWidthDp) }
@@ -128,7 +130,6 @@ fun FloatingThemeSettingsCard(
 
     val activeConfig = remember(
         settings.floatingThemePreset,
-        settings.floatingUseDynamicWallpaperColor,
         settings.floatingCustomBgColor,
         localOpacity,
         localScrimDim,
@@ -145,7 +146,7 @@ fun FloatingThemeSettingsCard(
         FloatingThemeConfig.createConfig(
             presetId = settings.floatingThemePreset,
             context = context,
-            useDynamicWallpaperColor = settings.floatingUseDynamicWallpaperColor,
+            useDynamicWallpaperColor = true,
             customBgColor = settings.floatingCustomBgColor,
             customOpacity = localOpacity,
             customScrimDim = localScrimDim,
@@ -168,7 +169,6 @@ fun FloatingThemeSettingsCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -190,12 +190,12 @@ fun FloatingThemeSettingsCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "Floating Window Theme & Customization",
+                        text = "Floating Window Theme & Layout",
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
                     Text(
-                        text = "Ready-made store, dynamic wallpaper color, height & titles",
+                        text = "Wallpaper-adaptive themes, distinct dock styles & sizing",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -204,7 +204,7 @@ fun FloatingThemeSettingsCard(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 1. LIVE FLOATING PREVIEW (Miniature view accurately modeling active theme & bottom glow)
+            // 1. LIVE INTERACTIVE PREVIEW (reflects alignment, shape, and wallpaper-adaptive palette)
             Text(
                 text = "LIVE INTERACTIVE PREVIEW",
                 fontSize = 11.sp,
@@ -214,194 +214,250 @@ fun FloatingThemeSettingsCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Container simulating phone wallpaper background + live backdrop scrim dim
             val previewScale = 0.72f
             val scaledCardWidth = (activeConfig.windowWidthDp * previewScale).dp
             val scaledCardMaxHeight = (activeConfig.maxHeightDp * 0.56f).dp
             val scaledPadding = (activeConfig.cardPaddingDp * previewScale).dp
             val scaledTileSize = (activeConfig.iconTileSizeDp * previewScale).dp
             val scaledIconSize = (activeConfig.iconSizeDp * previewScale).dp
+            val previewCardCorner = (activeConfig.cornerRadiusDp * previewScale).dp
+            val previewTileShape = if (activeConfig.tileCornerRadiusDp >= 40) {
+                CircleShape
+            } else {
+                RoundedCornerShape((activeConfig.tileCornerRadiusDp * previewScale).dp)
+            }
+            val previewBoxPadding = when (activeConfig.windowAlignment) {
+                Alignment.TopCenter -> PaddingValues(top = 8.dp, bottom = 22.dp, start = 10.dp, end = 10.dp)
+                Alignment.BottomCenter -> PaddingValues(top = 22.dp, bottom = 8.dp, start = 10.dp, end = 10.dp)
+                else -> PaddingValues(vertical = 14.dp, horizontal = 10.dp)
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF1E293B)),
-                contentAlignment = Alignment.Center
+                contentAlignment = activeConfig.windowAlignment
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 178.dp)
                         .background(activeConfig.scrimColor)
-                        .padding(vertical = 14.dp, horizontal = 10.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(previewBoxPadding),
+                    contentAlignment = activeConfig.windowAlignment
                 ) {
                     Card(
                         modifier = Modifier
                             .widthIn(max = scaledCardWidth)
                             .fillMaxWidth()
                             .heightIn(max = scaledCardMaxHeight),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(previewCardCorner),
                         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                         border = activeConfig.cardBorder,
-                        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(previewCardCorner))
                                 .background(activeConfig.backgroundBrush)
-                                .padding(scaledPadding)
                         ) {
-                            Column {
-                                // Mini Header
-                                if (activeConfig.headerLayout != "MINIMAL") {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (activeConfig.showDragHandle) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 7.dp, bottom = 2.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(28.dp)
+                                                .height(3.5.dp)
+                                                .clip(CircleShape)
+                                                .background(activeConfig.accentColor.copy(alpha = 0.50f))
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (activeConfig.showHeaderBand) {
+                                                Modifier.background(activeConfig.headerBandColor)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(
+                                            start = scaledPadding,
+                                            end = scaledPadding,
+                                            top = if (activeConfig.showDragHandle) 6.dp else scaledPadding,
+                                            bottom = if (activeConfig.showHeaderBand) 8.dp else 0.dp
+                                        )
+                                ) {
+                                    if (activeConfig.headerLayout != "MINIMAL") {
                                         Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.FolderSpecial,
-                                                contentDescription = null,
-                                                tint = activeConfig.accentColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = activeConfig.headerTitleText,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 13.sp,
-                                                    color = activeConfig.titleColor,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.FolderSpecial,
+                                                    contentDescription = null,
+                                                    tint = activeConfig.accentColor,
+                                                    modifier = Modifier.size(16.dp)
                                                 )
-                                                if (activeConfig.showSubtitle) {
+                                                Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = activeConfig.subtitleText,
-                                                        fontSize = 9.sp,
-                                                        color = activeConfig.subtitleColor,
+                                                        text = activeConfig.headerTitleText,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = activeConfig.titleColor,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                    if (activeConfig.showSubtitle) {
+                                                        Text(
+                                                            text = activeConfig.subtitleText,
+                                                            fontSize = 9.sp,
+                                                            color = activeConfig.subtitleColor,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = activeConfig.accentColor.copy(alpha = 0.20f),
+                                                    modifier = Modifier.padding(start = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "6",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = activeConfig.accentColor,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
                                                 }
                                             }
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = activeConfig.accentColor.copy(alpha = 0.20f),
-                                                modifier = Modifier.padding(start = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "6",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = activeConfig.accentColor,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
 
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = activeConfig.actionButtonBg,
-                                                border = activeConfig.actionButtonBorder,
-                                                modifier = Modifier.size(20.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.OpenInFull,
-                                                        contentDescription = null,
-                                                        tint = activeConfig.actionButtonIconColor,
-                                                        modifier = Modifier.size(9.dp)
-                                                    )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = activeConfig.actionButtonBg,
+                                                    border = activeConfig.actionButtonBorder,
+                                                    modifier = Modifier.size(20.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.OpenInFull,
+                                                            contentDescription = null,
+                                                            tint = activeConfig.actionButtonIconColor,
+                                                            modifier = Modifier.size(9.dp)
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = activeConfig.actionButtonBg,
-                                                border = activeConfig.actionButtonBorder,
-                                                modifier = Modifier.size(20.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = null,
-                                                        tint = activeConfig.actionButtonIconColor,
-                                                        modifier = Modifier.size(9.dp)
-                                                    )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = activeConfig.actionButtonBg,
+                                                    border = activeConfig.actionButtonBorder,
+                                                    modifier = Modifier.size(20.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = null,
+                                                            tint = activeConfig.actionButtonIconColor,
+                                                            modifier = Modifier.size(9.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(1.dp)
-                                            .background(activeConfig.dividerBrush)
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
                                 }
 
-                                // Mini App Grid reflecting scaled iconTileSizeDp & gridColumns
-                                val dummyApps = listOf("Chrome", "Maps", "Photos", "Gmail", "Camera", "Music")
-                                val previewColumns = activeConfig.gridColumns
-                                val rows = dummyApps.take(if (previewColumns == 4) 4 else 3)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceAround
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = scaledPadding,
+                                            end = scaledPadding,
+                                            top = 6.dp,
+                                            bottom = scaledPadding
+                                        )
                                 ) {
-                                    rows.forEach { appName ->
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier.padding(2.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = activeConfig.tileBackgroundColor,
-                                                    border = activeConfig.tileBorder,
-                                                    modifier = Modifier.size(scaledTileSize)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.AutoAwesome,
-                                                            contentDescription = null,
-                                                            tint = activeConfig.accentColor,
-                                                            modifier = Modifier.size(scaledIconSize * 0.65f)
-                                                        )
+                                    if (activeConfig.headerLayout != "MINIMAL") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(activeConfig.dividerBrush)
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+
+                                    val dummyApps = listOf("Chrome", "Maps", "Photos", "Gmail")
+                                    val previewColumns = activeConfig.gridColumns
+                                    val rows = dummyApps.take(if (previewColumns == 4) 4 else 3)
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceAround
+                                    ) {
+                                        rows.forEach { appName ->
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(2.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Surface(
+                                                        shape = previewTileShape,
+                                                        color = activeConfig.tileBackgroundColor,
+                                                        border = activeConfig.tileBorder,
+                                                        modifier = Modifier.size(scaledTileSize)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.AutoAwesome,
+                                                                contentDescription = null,
+                                                                tint = activeConfig.accentColor,
+                                                                modifier = Modifier.size(scaledIconSize * 0.65f)
+                                                            )
+                                                        }
                                                     }
+                                                    val previewDotColor = if (activeConfig.statusBorderColor.luminance() < 0.5f) {
+                                                        StatusDotActiveDark
+                                                    } else {
+                                                        StatusDotActiveLight
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .align(Alignment.TopEnd)
+                                                            .clip(CircleShape)
+                                                            .background(previewDotColor)
+                                                            .border(1.dp, activeConfig.statusBorderColor, CircleShape)
+                                                    )
                                                 }
-                                                val previewDotColor = if (activeConfig.statusBorderColor.luminance() < 0.5f) {
-                                                    StatusDotActiveDark
-                                                } else {
-                                                    StatusDotActiveLight
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .align(Alignment.TopEnd)
-                                                        .clip(CircleShape)
-                                                        .background(previewDotColor)
-                                                        .border(1.dp, activeConfig.statusBorderColor, CircleShape)
+                                                Spacer(modifier = Modifier.height(3.dp))
+                                                Text(
+                                                    text = appName,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = activeConfig.titleColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Text(
-                                                text = appName,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = activeConfig.titleColor,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
                                         }
                                     }
                                 }
@@ -411,69 +467,60 @@ fun FloatingThemeSettingsCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Dynamic Wallpaper Color (Material You) Toggle Card
+            // Wallpaper-Only Color Status Card (no rainbow overrides / no non-wallpaper dark mode switch)
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
                 ),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("card_wallpaper_color_active")
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.ColorLens,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Dynamic Wallpaper Color (Material You)",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    "Active • Syncs glow & accents with your phone wallpaper"
-                                } else {
-                                    "Android 12+ recommended • Using safe modern fallback"
-                                },
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.ColorLens,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                    Switch(
-                        checked = settings.floatingUseDynamicWallpaperColor,
-                        onCheckedChange = onUseDynamicWallpaperChanged,
-                        modifier = Modifier.testTag("switch_dynamic_wallpaper_color")
-                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Wallpaper Color Sync (Material You)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                "Always synced • All floating styles adapt to your phone wallpaper"
+                            } else {
+                                "Adaptive wallpaper palette active across all floating styles"
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Mode Selector: Theme Store vs Custom Studio
+            // Mode Selector: Themes & Styles vs Layout Tuning
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = selectedTab == 0,
@@ -487,7 +534,7 @@ fun FloatingThemeSettingsCard(
                 ) {
                     Icon(imageVector = Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Theme Store", fontSize = 12.sp)
+                    Text("Themes & Styles", fontSize = 12.sp)
                 }
 
                 SegmentedButton(
@@ -500,17 +547,20 @@ fun FloatingThemeSettingsCard(
                 ) {
                     Icon(imageVector = Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Custom Studio", fontSize = 12.sp)
+                    Text("Custom Layout", fontSize = 12.sp)
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // TAB 0: READY-MADE CUSTOM THEME STORE
+            // TAB 0: WALLPAPER COLOR THEMES (LIGHT & DARK) + 3 DISTINCT DESIGN LAYOUTS
             AnimatedVisibility(visible = selectedTab == 0) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FloatingThemeConfig.AVAILABLE_PRESETS.forEach { preset ->
                         val isSelected = settings.floatingThemePreset == preset.id
+                        val liveAccent = remember(preset.id, preset.isDark, context) {
+                            FloatingThemeConfig.createConfig(preset.id, context = context).accentColor
+                        }
                         Surface(
                             onClick = { onPresetSelected(preset.id) },
                             shape = RoundedCornerShape(14.dp),
@@ -531,7 +581,6 @@ fun FloatingThemeSettingsCard(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Color swatch
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -544,7 +593,7 @@ fun FloatingThemeSettingsCard(
                                         modifier = Modifier
                                             .size(16.dp)
                                             .clip(CircleShape)
-                                            .background(preset.accentColor)
+                                            .background(liveAccent)
                                     )
                                 }
 
@@ -558,18 +607,18 @@ fun FloatingThemeSettingsCard(
                                             fontSize = 14.sp,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        if (preset.isLightGlow) {
+                                        preset.badgeText?.let { badge ->
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = preset.accentColor.copy(alpha = 0.18f)
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                             ) {
                                                 Text(
-                                                    text = "Bottom Glow",
+                                                    text = badge,
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = preset.accentColor,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                 )
                                             }
                                         }
@@ -595,9 +644,36 @@ fun FloatingThemeSettingsCard(
                 }
             }
 
-            // TAB 1: CUSTOM STUDIO (Height, Titles, Width, Opacity, Icons, Columns)
+            // TAB 1: CUSTOM LAYOUT STUDIO (Wallpaper Light / Wallpaper Dark base + geometry sliders)
             AnimatedVisibility(visible = selectedTab == 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // Wallpaper Base Tone (no fixed rainbow colors)
+                    Column {
+                        Text(
+                            text = "Wallpaper Base Tone",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val isCustomDark = settings.floatingCustomBgColor == 0xFF0F172AL ||
+                            settings.floatingCustomBgColor == 0xFF1E293BL
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = !isCustomDark,
+                                onClick = { onCustomBgColorSelected(0xFFF1F5F9L) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                            ) {
+                                Text("Wallpaper Light", fontSize = 12.sp)
+                            }
+                            SegmentedButton(
+                                selected = isCustomDark,
+                                onClick = { onCustomBgColorSelected(0xFF0F172AL) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            ) {
+                                Text("Wallpaper Dark", fontSize = 12.sp)
+                            }
+                        }
+                    }
 
                     // 1. HEIGHT CUSTOMIZER SLIDER
                     Column {
@@ -637,7 +713,7 @@ fun FloatingThemeSettingsCard(
                         )
                     }
 
-                    // 2. HEADER CUSTOMIZATION (Title & Subtitle)
+                    // 2. HEADER CUSTOMIZATION
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(imageVector = Icons.Default.Title, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
@@ -687,7 +763,6 @@ fun FloatingThemeSettingsCard(
                             )
                         }
 
-                        // Header Layout Style
                         Text(
                             text = "Header Layout Style",
                             fontSize = 12.sp,
@@ -707,55 +782,7 @@ fun FloatingThemeSettingsCard(
                         }
                     }
 
-                    // 3. COLOR PALETTE
-                    Column {
-                        Text(
-                            text = "Background Base Tint",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FloatingThemeConfig.CUSTOM_PALETTE_COLORS.forEach { (colorLong, colorName) ->
-                                val isColorSelected = settings.floatingCustomBgColor == colorLong
-                                val swatchColor = Color(colorLong)
-                                val checkmarkTint = FloatingThemeConfig.selectHighContrastForeground(
-                                    background = swatchColor,
-                                    darkOption = Color(0xFF0F172A),
-                                    lightOption = Color(0xFFF8FAFC)
-                                )
-                                Surface(
-                                    onClick = { onCustomBgColorSelected(colorLong) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = swatchColor,
-                                    border = BorderStroke(
-                                        if (isColorSelected) 2.5.dp else 1.dp,
-                                        if (isColorSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.2f)
-                                    ),
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .testTag("color_chip_$colorName")
-                                ) {
-                                    if (isColorSelected) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = colorName,
-                                                tint = checkmarkTint,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. OPACITY SLIDER
+                    // 3. OPACITY SLIDER
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -788,7 +815,7 @@ fun FloatingThemeSettingsCard(
                         )
                     }
 
-                    // 5. WINDOW WIDTH SLIDER
+                    // 4. WINDOW WIDTH SLIDER
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -816,7 +843,7 @@ fun FloatingThemeSettingsCard(
                         )
                     }
 
-                    // 6. APP ICON SCALE SLIDER
+                    // 5. APP ICON SCALE SLIDER
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -844,7 +871,7 @@ fun FloatingThemeSettingsCard(
                         )
                     }
 
-                    // 7. GRID COLUMNS
+                    // 6. GRID COLUMNS
                     Column {
                         Text(
                             text = "Grid Columns per Row",
@@ -865,7 +892,7 @@ fun FloatingThemeSettingsCard(
                         }
                     }
 
-                    // 8. CARD PADDING
+                    // 7. CARD PADDING
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -893,14 +920,14 @@ fun FloatingThemeSettingsCard(
                         )
                     }
 
-                    // 9. WALLPAPER DIMMING (SCRIM)
+                    // 8. WALLPAPER DIMMING (SCRIM)
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Wallpaper Dimming (Backdrop Blur/Scrim)",
+                                text = "Wallpaper Dimming (Backdrop Scrim)",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

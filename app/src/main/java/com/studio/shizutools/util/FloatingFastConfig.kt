@@ -19,7 +19,8 @@ data class FloatingFastSnapshot(
     val useDynamicColor: Boolean = true,
     val customBgColor: Long = 0xFFF1F5F9,
     val themeMode: String = "SYSTEM",
-    val optimizationProfile: String = "BALANCED"
+    val optimizationProfile: String = "BALANCED",
+    val freezeHistoryEnabled: Boolean = true
 )
 
 /**
@@ -66,6 +67,7 @@ object FloatingFastConfig {
             .putLong("bg", snap.customBgColor)
             .putString("themeMode", snap.themeMode)
             .putString("optProfile", snap.optimizationProfile)
+            .putBoolean("hist", snap.freezeHistoryEnabled)
             .apply()
     }
 
@@ -85,6 +87,7 @@ object FloatingFastConfig {
         useDynamicColor = p.getBoolean("dyn", true),
         customBgColor = p.getLong("bg", 0xFFF1F5F9),
         themeMode = p.getString("themeMode", "SYSTEM") ?: "SYSTEM",
-        optimizationProfile = p.getString("optProfile", "BALANCED") ?: "BALANCED"
+        optimizationProfile = p.getString("optProfile", "BALANCED") ?: "BALANCED",
+        freezeHistoryEnabled = p.getBoolean("hist", true)
     )
 }

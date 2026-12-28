@@ -76,6 +76,7 @@ object BackupManager {
                     put("showPersistentNotification", settings.showPersistentNotification)
                     put("themeMode", settings.themeMode)
                     put("optimizationProfile", settings.optimizationProfile)
+                    put("freezeHistoryEnabled", settings.freezeHistoryEnabled)
 
                     // Floating window customization
                     put("floatingThemePreset", settings.floatingThemePreset)
@@ -282,6 +283,7 @@ object BackupManager {
                 showPersistentNotification = settingsJson.optBoolean("showPersistentNotification", currentSettings.showPersistentNotification),
                 themeMode = settingsJson.optString("themeMode", currentSettings.themeMode),
                 optimizationProfile = settingsJson.optString("optimizationProfile", currentSettings.optimizationProfile),
+                freezeHistoryEnabled = settingsJson.optBoolean("freezeHistoryEnabled", currentSettings.freezeHistoryEnabled),
                 floatingThemePreset = settingsJson.optString("floatingThemePreset", currentSettings.floatingThemePreset),
                 floatingUseDynamicWallpaperColor = settingsJson.optBoolean("floatingUseDynamicWallpaperColor", currentSettings.floatingUseDynamicWallpaperColor),
                 floatingCustomBgColor = settingsJson.optLong("floatingCustomBgColor", currentSettings.floatingCustomBgColor),

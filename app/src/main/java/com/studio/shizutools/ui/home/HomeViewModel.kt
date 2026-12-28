@@ -162,10 +162,6 @@ class HomeViewModel(
         )
     }
 
-    fun createPinnedFolderShortcut(): Boolean {
-        return ShortcutHelper.createPinnedFolderShortcut(context)
-    }
-
     fun togglePin(appInfo: AppInfo) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.togglePinApp(appInfo.packageName, appInfo.isPinned)

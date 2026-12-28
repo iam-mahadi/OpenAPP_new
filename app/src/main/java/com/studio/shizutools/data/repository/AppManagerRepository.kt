@@ -314,13 +314,15 @@ class AppManagerRepository(
         val res = ShizukuManager.freezeApp(packageName)
         if (res.success) {
             appDao.updateFreezeState(packageName, true)
-            freezeHistoryDao.insertHistory(
-                FreezeHistoryEntity(
-                    packageName = packageName,
-                    appName = appName,
-                    action = "FREEZE"
+            if (FloatingFastConfig.get(context).freezeHistoryEnabled) {
+                freezeHistoryDao.insertHistory(
+                    FreezeHistoryEntity(
+                        packageName = packageName,
+                        appName = appName,
+                        action = "FREEZE"
+                    )
                 )
-            )
+            }
             return@withContext true
         }
         return@withContext false
@@ -330,25 +332,29 @@ class AppManagerRepository(
         val res = ShizukuManager.unfreezeApp(packageName)
         if (res.success) {
             appDao.updateFreezeState(packageName, false)
-            freezeHistoryDao.insertHistory(
-                FreezeHistoryEntity(
-                    packageName = packageName,
-                    appName = appName,
-                    action = "UNFREEZE"
+            if (FloatingFastConfig.get(context).freezeHistoryEnabled) {
+                freezeHistoryDao.insertHistory(
+                    FreezeHistoryEntity(
+                        packageName = packageName,
+                        appName = appName,
+                        action = "UNFREEZE"
+                    )
                 )
-            )
+            }
             return@withContext true
         }
         return@withContext false
     }
 
     suspend fun recordTempLaunch(packageName: String, appName: String) = withContext(Dispatchers.IO) {
-        freezeHistoryDao.insertHistory(
-            FreezeHistoryEntity(
-                packageName = packageName,
-                appName = appName,
-                action = "TEMP_LAUNCH"
+        if (FloatingFastConfig.get(context).freezeHistoryEnabled) {
+            freezeHistoryDao.insertHistory(
+                FreezeHistoryEntity(
+                    packageName = packageName,
+                    appName = appName,
+                    action = "TEMP_LAUNCH"
+                )
             )
-        )
+        }
     }
 }

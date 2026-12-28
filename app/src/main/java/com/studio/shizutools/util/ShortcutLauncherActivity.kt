@@ -132,15 +132,17 @@ class ShortcutLauncherActivity : ComponentActivity() {
                     startActivity(launchIntent)
                 }
 
-                // 3. Record TEMP_LAUNCH history
-                runCatching {
-                    db.freezeHistoryDao().insertHistory(
-                        FreezeHistoryEntity(
-                            packageName = validPkg,
-                            appName = appName,
-                            action = "TEMP_LAUNCH"
+                // 3. Record TEMP_LAUNCH history (if enabled)
+                if (settings.freezeHistoryEnabled) {
+                    runCatching {
+                        db.freezeHistoryDao().insertHistory(
+                            FreezeHistoryEntity(
+                                packageName = validPkg,
+                                appName = appName,
+                                action = "TEMP_LAUNCH"
+                            )
                         )
-                    )
+                    }
                 }
 
                 // 4. Start auto-freeze service without duplicating unfreeze/launch

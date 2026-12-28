@@ -1,6 +1,5 @@
 package com.studio.shizutools.ui.components
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -18,13 +17,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -54,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -67,7 +71,6 @@ import com.studio.shizutools.MainActivity
 import com.studio.shizutools.OpenAppApplication
 import com.studio.shizutools.data.preferences.FloatingThemeConfig
 import com.studio.shizutools.data.repository.AppInfo
-import androidx.compose.ui.graphics.luminance
 import com.studio.shizutools.ui.theme.StatusDotActiveDark
 import com.studio.shizutools.ui.theme.StatusDotActiveLight
 import com.studio.shizutools.ui.theme.StatusDotFrozenDark
@@ -78,9 +81,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
- * Modern Frosted Glass Floating Folder UI
+ * Wallpaper-Adaptive Floating Folder UI.
  * Frame-0 instant size & theme locked via FloatingFastConfig.
- * Uses LazyVerticalGrid and cached icons for zero-jump, zero-latency rendering.
+ * Zero elevation shadow bleed on translucent cards and smooth launch feedback without white flash.
  */
 @Composable
 fun LightFloatingFolderView(
@@ -98,7 +101,6 @@ fun LightFloatingFolderView(
     var isLoading by remember { mutableStateOf<Boolean>(cachedInitialApps.isEmpty()) }
     var launchingPkg by remember { mutableStateOf<String?>(null) }
 
-    // Instant frame-0 initial snapshot config from SharedPreferences/RAM to avoid jumping
     val fastSnap = remember { FloatingFastConfig.get(context) }
     val initialThemeConfig = remember(fastSnap) {
         FloatingThemeConfig.createConfig(
@@ -120,14 +122,12 @@ fun LightFloatingFolderView(
         )
     }
 
-    // Reactive DataStore configuration collection
     val preferencesRepo = remember(context) { OpenAppApplication.preferencesRepository(context.applicationContext) }
     val storedThemeConfig by preferencesRepo.floatingThemeConfigFlow.collectAsStateWithLifecycle(
         initialValue = initialThemeConfig
     )
     val activeConfig = themeConfig ?: storedThemeConfig
 
-    // Load Pinned Apps safely: only query pinned apps without reading all 200+ apps
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             try {
@@ -177,7 +177,14 @@ fun LightFloatingFolderView(
         }
     }
 
-    // Studio backdrop scrim (ripple-free dismiss)
+    val cardShape = RoundedCornerShape(activeConfig.cornerRadiusDp.dp)
+    val outerVerticalPadding = when (activeConfig.windowAlignment) {
+        Alignment.TopCenter -> PaddingValues(top = 14.dp, bottom = 24.dp, start = 16.dp, end = 16.dp)
+        Alignment.BottomCenter -> PaddingValues(top = 24.dp, bottom = 14.dp, start = 16.dp, end = 16.dp)
+        else -> PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+    }
+
+    // Studio backdrop scrim (ripple-free dismiss, edge-to-edge without system blur artifacts)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -186,372 +193,413 @@ fun LightFloatingFolderView(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss
-            ),
-        contentAlignment = Alignment.Center
+            )
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(outerVerticalPadding),
+        contentAlignment = activeConfig.windowAlignment
     ) {
-        // Modern Translucent Frosted Glass Card auto-hugging content up to configured maxHeightDp
+        // Translucent card with zero elevation shadow to prevent square white halo bleed
         Card(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .width(activeConfig.windowWidthDp.dp)
+                .widthIn(max = activeConfig.windowWidthDp.dp)
+                .fillMaxWidth()
                 .heightIn(max = activeConfig.maxHeightDp.dp)
+                .clip(cardShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 ),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.Transparent
-            ),
+            shape = cardShape,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
             border = activeConfig.cardBorder,
-            elevation = CardDefaults.cardElevation(defaultElevation = activeConfig.cardElevationDp.dp)
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(cardShape)
                     .background(activeConfig.backgroundBrush)
-                    .padding(horizontal = activeConfig.cardPaddingDp.dp, vertical = activeConfig.cardPaddingDp.dp)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // Header: STANDARD, COMPACT, or MINIMAL
-                    if (activeConfig.headerLayout == "MINIMAL") {
-                        Row(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (activeConfig.showDragHandle) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(top = 10.dp, bottom = 2.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = activeConfig.accentColor.copy(alpha = 0.20f)
-                            ) {
-                                Text(
-                                    text = "${pinnedApps.size} apps",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeConfig.accentColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            Surface(
-                                shape = CircleShape,
-                                color = activeConfig.actionButtonBg,
-                                border = activeConfig.actionButtonBorder,
-                                onClick = onDismiss,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Close",
-                                        tint = activeConfig.actionButtonIconColor,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(38.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(activeConfig.accentColor.copy(alpha = 0.45f))
+                            )
                         }
-                    } else if (activeConfig.headerLayout == "COMPACT") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = activeConfig.headerTitleText,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = activeConfig.titleColor
-                                )
-                                if (!isLoading && pinnedApps.isNotEmpty()) {
+                    }
+
+                    // Header slot (supports tinted header band for Center Capsule style)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (activeConfig.showHeaderBand) {
+                                    Modifier.background(activeConfig.headerBandColor)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(
+                                start = activeConfig.cardPaddingDp.dp,
+                                end = activeConfig.cardPaddingDp.dp,
+                                top = if (activeConfig.showDragHandle) 8.dp else activeConfig.cardPaddingDp.dp,
+                                bottom = if (activeConfig.showHeaderBand) 12.dp else 10.dp
+                            )
+                    ) {
+                        when (activeConfig.headerLayout) {
+                            "MINIMAL" -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(8.dp),
                                         color = activeConfig.accentColor.copy(alpha = 0.20f)
                                     ) {
                                         Text(
-                                            text = "${pinnedApps.size}",
+                                            text = "${pinnedApps.size} apps",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = activeConfig.accentColor,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
+                                    }
+
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = activeConfig.actionButtonBg,
+                                        border = activeConfig.actionButtonBorder,
+                                        onClick = onDismiss,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Close",
+                                                tint = activeConfig.actionButtonIconColor,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            Surface(
-                                shape = CircleShape,
-                                color = activeConfig.actionButtonBg,
-                                border = activeConfig.actionButtonBorder,
-                                onClick = onDismiss,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Close",
-                                        tint = activeConfig.actionButtonIconColor,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        // STANDARD Header
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = activeConfig.accentColor.copy(alpha = 0.20f),
-                                    border = BorderStroke(1.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
-                                    modifier = Modifier.size(32.dp)
+                            "COMPACT" -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.FolderSpecial,
-                                            contentDescription = null,
-                                            tint = activeConfig.accentColor,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Text(
                                             text = activeConfig.headerTitleText,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp,
-                                            color = activeConfig.titleColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = activeConfig.titleColor
                                         )
-
                                         if (!isLoading && pinnedApps.isNotEmpty()) {
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = activeConfig.accentColor.copy(alpha = 0.20f),
-                                                border = BorderStroke(0.8.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
-                                                modifier = Modifier.padding(start = 6.dp)
+                                                color = activeConfig.accentColor.copy(alpha = 0.20f)
                                             ) {
                                                 Text(
                                                     text = "${pinnedApps.size}",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = activeConfig.accentColor,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
                                     }
 
-                                    if (activeConfig.showSubtitle) {
-                                        Text(
-                                            text = activeConfig.subtitleText,
-                                            fontSize = 10.5.sp,
-                                            color = activeConfig.subtitleColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = activeConfig.actionButtonBg,
-                                    border = activeConfig.actionButtonBorder,
-                                    onClick = {
-                                        val intent = Intent(context, MainActivity::class.java).apply {
-                                            action = Intent.ACTION_MAIN
-                                            addCategory(Intent.CATEGORY_LAUNCHER)
-                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = activeConfig.actionButtonBg,
+                                        border = activeConfig.actionButtonBorder,
+                                        onClick = onDismiss,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Close",
+                                                tint = activeConfig.actionButtonIconColor,
+                                                modifier = Modifier.size(14.dp)
+                                            )
                                         }
-                                        context.startActivity(intent)
-                                        onDismiss()
-                                    },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.OpenInFull,
-                                            contentDescription = "Open Full App",
-                                            tint = activeConfig.actionButtonIconColor,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = activeConfig.actionButtonBg,
-                                    border = activeConfig.actionButtonBorder,
-                                    onClick = onDismiss,
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Close",
-                                            tint = activeConfig.actionButtonIconColor,
-                                            modifier = Modifier.size(14.dp)
-                                        )
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    // Divider
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(activeConfig.dividerBrush)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Permission Banner
-                    if (showPermissionBanner) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = activeConfig.accentColor.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, activeConfig.accentColor.copy(alpha = 0.40f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                            else -> {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Layers,
-                                        contentDescription = null,
-                                        tint = activeConfig.accentColor,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Enable Floating Overlay for instant 0ms launch",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = activeConfig.titleColor,
-                                        lineHeight = 15.sp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Button(
-                                    onClick = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                            val intent = Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            ).apply {
-                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = activeConfig.accentColor.copy(alpha = 0.20f),
+                                            border = BorderStroke(1.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.FolderSpecial,
+                                                    contentDescription = null,
+                                                    tint = activeConfig.accentColor,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
                                             }
-                                            context.startActivity(intent)
                                         }
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = activeConfig.accentColor)
-                                ) {
-                                    Text("Enable", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                }
-                            }
-                        }
-                    }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isLoading && pinnedApps.isEmpty()) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(36.dp),
-                                color = activeConfig.accentColor,
-                                strokeWidth = 3.dp
-                            )
-                        } else if (pinnedApps.isEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp, horizontal = 16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = "No Pinned Apps",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = activeConfig.titleColor
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Pin apps inside Open App to access them quickly here.",
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = 16.sp,
-                                    color = activeConfig.subtitleColor
-                                )
-                            }
-                        } else {
-                            // Fluid, high-performance LazyVerticalGrid hugging content up to maxHeightDp
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(activeConfig.gridColumns),
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(
-                                    items = pinnedApps,
-                                    key = { it.packageName }
-                                ) { appInfo ->
-                                    Box(contentAlignment = Alignment.Center) {
-                                        LightFolderAppGridItem(
-                                            appInfo = appInfo,
-                                            themeConfig = activeConfig,
-                                            isLaunching = launchingPkg == appInfo.packageName,
-                                            enabled = launchingPkg == null,
-                                            onClick = {
-                                                if (launchingPkg == null) {
-                                                    launchingPkg = appInfo.packageName
-                                                    onAppClick(appInfo)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = activeConfig.headerTitleText,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 15.sp,
+                                                    color = activeConfig.titleColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+
+                                                if (!isLoading && pinnedApps.isNotEmpty()) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = activeConfig.accentColor.copy(alpha = 0.20f),
+                                                        border = BorderStroke(0.8.dp, activeConfig.accentColor.copy(alpha = 0.35f)),
+                                                        modifier = Modifier.padding(start = 6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "${pinnedApps.size}",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = activeConfig.accentColor,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
+
+                                            if (activeConfig.showSubtitle) {
+                                                Text(
+                                                    text = activeConfig.subtitleText,
+                                                    fontSize = 10.5.sp,
+                                                    color = activeConfig.subtitleColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = activeConfig.actionButtonBg,
+                                            border = activeConfig.actionButtonBorder,
+                                            onClick = {
+                                                val intent = Intent(context, MainActivity::class.java).apply {
+                                                    action = Intent.ACTION_MAIN
+                                                    addCategory(Intent.CATEGORY_LAUNCHER)
+                                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                                }
+                                                context.startActivity(intent)
+                                                onDismiss()
+                                            },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.OpenInFull,
+                                                    contentDescription = "Open Full App",
+                                                    tint = activeConfig.actionButtonIconColor,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = activeConfig.actionButtonBg,
+                                            border = activeConfig.actionButtonBorder,
+                                            onClick = onDismiss,
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Close",
+                                                    tint = activeConfig.actionButtonIconColor,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Body Content
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = activeConfig.cardPaddingDp.dp,
+                                end = activeConfig.cardPaddingDp.dp,
+                                bottom = activeConfig.cardPaddingDp.dp
+                            )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(activeConfig.dividerBrush)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (showPermissionBanner) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = activeConfig.accentColor.copy(alpha = 0.15f),
+                                border = BorderStroke(1.dp, activeConfig.accentColor.copy(alpha = 0.40f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Layers,
+                                            contentDescription = null,
+                                            tint = activeConfig.accentColor,
+                                            modifier = Modifier.size(20.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Enable Floating Overlay for instant 0ms launch",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = activeConfig.titleColor,
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Button(
+                                        onClick = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                                val intent = Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}")
+                                                ).apply {
+                                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                }
+                                                context.startActivity(intent)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = activeConfig.accentColor)
+                                    ) {
+                                        Text("Enable", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isLoading && pinnedApps.isEmpty()) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(36.dp),
+                                    color = activeConfig.accentColor,
+                                    strokeWidth = 3.dp
+                                )
+                            } else if (pinnedApps.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp, horizontal = 16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "No Pinned Apps",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = activeConfig.titleColor
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Pin apps inside Open App to access them quickly here.",
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 16.sp,
+                                        color = activeConfig.subtitleColor
+                                    )
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(activeConfig.gridColumns),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(
+                                        items = pinnedApps,
+                                        key = { it.packageName }
+                                    ) { appInfo ->
+                                        Box(contentAlignment = Alignment.Center) {
+                                            LightFolderAppGridItem(
+                                                appInfo = appInfo,
+                                                themeConfig = activeConfig,
+                                                isLaunching = launchingPkg == appInfo.packageName,
+                                                enabled = launchingPkg == null,
+                                                onClick = {
+                                                    if (launchingPkg == null) {
+                                                        launchingPkg = appInfo.packageName
+                                                        onAppClick(appInfo)
+                                                    }
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -564,7 +612,7 @@ fun LightFloatingFolderView(
 }
 
 /**
- * Modern Frosted Glass App Tile
+ * Wallpaper-Adaptive App Tile with zero shadow bleed and theme-matched launch state.
  */
 @Composable
 fun LightFolderAppGridItem(
@@ -574,6 +622,12 @@ fun LightFolderAppGridItem(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val tileShape = if (themeConfig.tileCornerRadiusDp >= 40) {
+        CircleShape
+    } else {
+        RoundedCornerShape(themeConfig.tileCornerRadiusDp.dp)
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -584,10 +638,10 @@ fun LightFolderAppGridItem(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = tileShape,
                 color = themeConfig.tileBackgroundColor,
                 border = themeConfig.tileBorder,
-                shadowElevation = 3.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.size(themeConfig.iconTileSizeDp.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -598,7 +652,7 @@ fun LightFolderAppGridItem(
                             contentDescription = appInfo.appName,
                             modifier = Modifier
                                 .size(themeConfig.iconSizeDp.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .clip(if (themeConfig.tileCornerRadiusDp >= 40) CircleShape else RoundedCornerShape(10.dp)),
                             contentScale = ContentScale.Fit
                         )
                     } else {
@@ -612,7 +666,6 @@ fun LightFolderAppGridItem(
                 }
             }
 
-            // Status indicator dot with background-aware WCAG contrast
             val isDarkFloatingBg = themeConfig.statusBorderColor.luminance() < 0.5f
             val dotColor = if (isDarkFloatingBg) {
                 if (appInfo.isFrozen) StatusDotFrozenDark else StatusDotActiveDark
@@ -628,11 +681,11 @@ fun LightFolderAppGridItem(
                     .border(1.5.dp, themeConfig.statusBorderColor, CircleShape)
             )
 
-            // Launching spinner overlay
+            // Theme-matched launching overlay without bright white square flash
             if (isLaunching) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.White.copy(alpha = 0.80f),
+                    shape = tileShape,
+                    color = themeConfig.tileBackgroundColor.copy(alpha = 0.85f),
                     modifier = Modifier.size(themeConfig.iconTileSizeDp.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {

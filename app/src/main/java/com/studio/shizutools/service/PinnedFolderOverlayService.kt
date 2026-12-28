@@ -1,6 +1,5 @@
 package com.studio.shizutools.service
 
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -184,19 +183,8 @@ class PinnedFolderOverlayService : Service() {
                 }
             }
 
-            // Android 12+ Hardware Window Blur if supported and not a low RAM device
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val isLowRam = am?.isLowRamDevice == true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam) {
-                try {
-                    if (windowManager?.isCrossWindowBlurEnabled == true) {
-                        layoutParams.flags = layoutParams.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                        layoutParams.blurBehindRadius = (18 * resources.displayMetrics.density).toInt()
-                    }
-                } catch (t: Throwable) {
-                    Log.d("PinnedFolderOverlay", "Window blur not available: ${t.message}")
-                }
-            }
+            // Note: Compose scrim handles backdrop dimming cleanly without WindowManager FLAG_BLUR_BEHIND
+            // rectangular/white cross-window blur halos during app launch transitions.
 
             val composeView = ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
@@ -303,28 +291,22 @@ class PinnedFolderOverlayService : Service() {
                     Log.e("PinnedFolderOverlay", "Failed to unfreeze ${appInfo.packageName}", e)
                 }
 
-                // 2. Launch target app
-                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                }
-                if (launchIntent != null) {
-                    startActivity(launchIntent)
-                }
-
-                // 3. Record TEMP_LAUNCH history
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        db.freezeHistoryDao().insertHistory(
-                            FreezeHistoryEntity(
-                                packageName = appInfo.packageName,
-                                appName = appInfo.appName,
-                                action = "TEMP_LAUNCH"
+                // 2. Record TEMP_LAUNCH history (if enabled)
+                if (settings.freezeHistoryEnabled) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            db.freezeHistoryDao().insertHistory(
+                                FreezeHistoryEntity(
+                                    packageName = appInfo.packageName,
+                                    appName = appInfo.appName,
+                                    action = "TEMP_LAUNCH"
+                                )
                             )
-                        )
+                        }
                     }
                 }
 
-                // 4. Start auto-freeze countdown service without duplicating unfreeze/launch
+                // 3. Start auto-freeze countdown service without duplicating unfreeze/launch
                 try {
                     TempLaunchService.startService(
                         context = applicationContext,
@@ -336,6 +318,17 @@ class PinnedFolderOverlayService : Service() {
                     )
                 } catch (e: Exception) {
                     Log.e("PinnedFolderOverlay", "Failed to start TempLaunchService", e)
+                }
+
+                // 4. Remove overlay BEFORE launching target activity so no translucent glow flashes behind the app
+                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                }
+                withContext(Dispatchers.Main) {
+                    cleanupView()
+                    if (launchIntent != null) {
+                        startActivity(launchIntent)
+                    }
                 }
             } catch (e: Exception) {
                 Log.e("PinnedFolderOverlay", "Error launching app from overlay", e)

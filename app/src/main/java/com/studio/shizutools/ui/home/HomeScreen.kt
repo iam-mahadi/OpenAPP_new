@@ -40,7 +40,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -163,10 +162,11 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
+                expandedHeight = 56.dp,
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         Text(
                             text = "Open App",
@@ -214,7 +214,7 @@ fun HomeScreen(
             // 1. Active Temporary Launch Sessions Banner
             if (uiState.activeSessions.isNotEmpty()) {
                 item {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     ActiveTempSessionsCard(
                         sessions = uiState.activeSessions,
                         onFreezeNow = { pkg -> viewModel.freezeNow(pkg) },
@@ -226,12 +226,12 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Pinned Apps (Auto-Freeze) Header with FlowRow actions to prevent clipping on narrow screens
+            // 2. Pinned Apps (Auto-Freeze) Header
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -272,12 +272,12 @@ fun HomeScreen(
                     }
 
                     val activeSessionsCount = uiState.activeSessions.size
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (activeSessionsCount > 0) {
+                    if (activeSessionsCount > 0) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             val statusRed = adaptiveStatusRed()
                             Surface(
                                 onClick = { viewModel.freezeAllActive() },
@@ -304,39 +304,6 @@ fun HomeScreen(
                                         color = statusRed
                                     )
                                 }
-                            }
-                        }
-
-                        Surface(
-                            onClick = {
-                                val created = viewModel.createPinnedFolderShortcut()
-                                if (created) {
-                                    Toast.makeText(context, "Pinned Folder shortcut requested", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Pinned shortcuts not supported by launcher", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.testTag("btn_pin_folder_shortcut")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FolderSpecial,
-                                    contentDescription = "Pin Folder",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Pin Folder",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
                             }
                         }
                     }
@@ -445,7 +412,7 @@ fun HomeScreen(
                         dragHandleModifier = dragHandleModifier,
                         onTempLaunch = { viewModel.launchTemporaryMode(appInfo) },
                         onMoreClick = { selectedAppForSheet = appInfo },
-                        modifier = cardTransformModifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        modifier = cardTransformModifier.padding(horizontal = 16.dp, vertical = 5.dp)
                     )
                 }
             }

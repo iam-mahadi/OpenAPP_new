@@ -112,26 +112,20 @@ class PinnedFolderActivity : ComponentActivity() {
                     Log.e("PinnedFolderActivity", "Failed to unfreeze app", e)
                 }
 
-                // 2. Launch target app
-                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                }
-                if (launchIntent != null) {
-                    startActivity(launchIntent)
-                }
-
-                // 3. Record TEMP_LAUNCH history
-                runCatching {
-                    db.freezeHistoryDao().insertHistory(
-                        FreezeHistoryEntity(
-                            packageName = appInfo.packageName,
-                            appName = appInfo.appName,
-                            action = "TEMP_LAUNCH"
+                // 2. Record TEMP_LAUNCH history (if enabled)
+                if (settings.freezeHistoryEnabled) {
+                    runCatching {
+                        db.freezeHistoryDao().insertHistory(
+                            FreezeHistoryEntity(
+                                packageName = appInfo.packageName,
+                                appName = appInfo.appName,
+                                action = "TEMP_LAUNCH"
+                            )
                         )
-                    )
+                    }
                 }
 
-                // 4. Start auto-freeze service without duplicating unfreeze/launch
+                // 3. Start auto-freeze service without duplicating unfreeze/launch
                 try {
                     TempLaunchService.startService(
                         context = applicationContext,
@@ -144,9 +138,25 @@ class PinnedFolderActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     Log.e("PinnedFolderActivity", "Failed to start TempLaunchService", e)
                 }
+
+                // 4. Launch target app and dismiss immediately without exit animation glow
+                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                }
+                withContext(Dispatchers.Main) {
+                    if (launchIntent != null) {
+                        startActivity(launchIntent)
+                    }
+                    finish()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        overridePendingTransition(0, 0)
+                    }
+                }
             } catch (e: Exception) {
                 Log.e("PinnedFolderActivity", "Error in launchAppFromFolder", e)
-            } finally {
                 withContext(Dispatchers.Main) {
                     finish()
                 }

@@ -48,7 +48,7 @@ import org.robolectric.annotation.Config
 class ThemeAndPreferencesTest {
 
     @Test
-    fun darkSmokeAndPureDark_honorOpacityAndScrimDim_andMeetWcagContrast() {
+    fun wallpaperDarkAndBottomDrawer_honorOpacityAndScrimDim_andMeetWcagContrast() {
         val smokeLow = FloatingThemeConfig.createConfig(
             presetId = FloatingThemeConfig.PRESET_DARK_SMOKE,
             customOpacity = 0.25f,
@@ -62,39 +62,38 @@ class ThemeAndPreferencesTest {
         assertEquals(0.10f, smokeLow.scrimColor.alpha, 0.005f)
         assertEquals(0.55f, smokeHigh.scrimColor.alpha, 0.005f)
         assertNotEquals(smokeLow.backgroundBrush, smokeHigh.backgroundBrush)
+        assertEquals(0, smokeHigh.cardElevationDp)
+        assertTrue(smokeHigh.isDark)
 
-        val pureLow = FloatingThemeConfig.createConfig(
-            presetId = FloatingThemeConfig.PRESET_PURE_DARK,
-            customOpacity = 0.30f,
-            customScrimDim = 0.15f
+        val bottomDrawer = FloatingThemeConfig.createConfig(
+            presetId = FloatingThemeConfig.PRESET_BOTTOM_SHEET,
+            customOpacity = 0.85f,
+            customScrimDim = 0.40f
         )
-        val pureHigh = FloatingThemeConfig.createConfig(
-            presetId = FloatingThemeConfig.PRESET_PURE_DARK,
-            customOpacity = 0.92f,
-            customScrimDim = 0.60f
-        )
-        assertEquals(0.15f, pureLow.scrimColor.alpha, 0.005f)
-        assertEquals(0.60f, pureHigh.scrimColor.alpha, 0.005f)
-        assertNotEquals(pureLow.backgroundBrush, pureHigh.backgroundBrush)
-        assertEquals(Color(0xFF94A3B8), pureHigh.subtitleColor)
+        assertEquals(androidx.compose.ui.Alignment.BottomCenter, bottomDrawer.windowAlignment)
+        assertTrue(bottomDrawer.showDragHandle)
+        assertTrue(bottomDrawer.isDark)
         assertTrue(
-            FloatingThemeConfig.contrastRatio(pureHigh.subtitleColor, Color(0xFF05070B)) >= 4.5f
+            FloatingThemeConfig.contrastRatio(bottomDrawer.subtitleColor, Color(0xFF05070B)) >= 4.5f
+        )
+        assertTrue(
+            FloatingThemeConfig.contrastRatio(bottomDrawer.accentColor, Color(0xFF05070B)) >= 4.5f
         )
     }
 
     @Test
-    fun lightGlowPresets_andCustomPalettes_andStatusColors_meetWcagAaContrast() {
-        // Light glow presets on White card face must achieve >= 4.5:1
-        val lightGlowIds = listOf(
+    fun wallpaperPresets_andDistinctDesigns_andStatusColors_meetWcagAaContrast() {
+        assertEquals(5, FloatingThemeConfig.AVAILABLE_PRESETS.size)
+
+        val lightPresetIds = listOf(
             FloatingThemeConfig.PRESET_DYNAMIC_MONET,
-            FloatingThemeConfig.PRESET_SUNSET_GLOW,
-            FloatingThemeConfig.PRESET_AURORA_GLOW,
-            FloatingThemeConfig.PRESET_CYBER_GLOW,
-            FloatingThemeConfig.PRESET_ROSE_GLOW,
-            FloatingThemeConfig.PRESET_VIOLET_GLOW
+            FloatingThemeConfig.PRESET_TOP_DOCK,
+            FloatingThemeConfig.PRESET_COMPACT_HALO
         )
-        lightGlowIds.forEach { presetId ->
+        lightPresetIds.forEach { presetId ->
             val cfg = FloatingThemeConfig.createConfig(presetId = presetId)
+            assertFalse(cfg.isDark)
+            assertEquals(0, cfg.cardElevationDp)
             val accentRatio = FloatingThemeConfig.contrastRatio(cfg.accentColor, Color.White)
             assertTrue("Accent contrast too low for $presetId: $accentRatio", accentRatio >= 4.5f)
             val presetMeta = FloatingThemeConfig.AVAILABLE_PRESETS.first { it.id == presetId }
@@ -102,27 +101,24 @@ class ThemeAndPreferencesTest {
             assertTrue("Preset swatch accent contrast too low for $presetId: $metaRatio", metaRatio >= 4.5f)
         }
 
-        // Custom studio palette backgrounds must pair with >= 4.5:1 title, subtitle, and accent colors
-        FloatingThemeConfig.CUSTOM_PALETTE_COLORS.forEach { (colorLong, name) ->
-            val bg = Color(colorLong)
-            val cfg = FloatingThemeConfig.createConfig(
-                presetId = FloatingThemeConfig.PRESET_CUSTOM,
-                customBgColor = colorLong,
-                useDynamicWallpaperColor = false
-            )
-            assertTrue(
-                "Title contrast failed for $name",
-                FloatingThemeConfig.contrastRatio(cfg.titleColor, bg) >= 4.5f
-            )
-            assertTrue(
-                "Subtitle contrast failed for $name",
-                FloatingThemeConfig.contrastRatio(cfg.subtitleColor, bg) >= 4.5f
-            )
-            assertTrue(
-                "Accent contrast failed for $name",
-                FloatingThemeConfig.contrastRatio(cfg.accentColor, bg) >= 4.5f
-            )
-        }
+        // Verify distinct layout styles
+        val topDock = FloatingThemeConfig.createConfig(FloatingThemeConfig.PRESET_TOP_DOCK)
+        assertEquals(androidx.compose.ui.Alignment.TopCenter, topDock.windowAlignment)
+
+        val capsule = FloatingThemeConfig.createConfig(FloatingThemeConfig.PRESET_COMPACT_HALO)
+        assertEquals(androidx.compose.ui.Alignment.Center, capsule.windowAlignment)
+        assertTrue(capsule.showHeaderBand)
+        assertEquals(50, capsule.tileCornerRadiusDp)
+
+        // Legacy removed preset IDs migrate cleanly to Wallpaper Light / Dark
+        assertEquals(
+            FloatingThemeConfig.PRESET_DARK_SMOKE,
+            FloatingThemeConfig.createConfig(FloatingThemeConfig.PRESET_PURE_DARK).presetId
+        )
+        assertEquals(
+            FloatingThemeConfig.PRESET_DYNAMIC_MONET,
+            FloatingThemeConfig.createConfig("SUNSET_GLOW").presetId
+        )
 
         // Status dots and light/dark StatusGreen & StatusRed must meet WCAG AA >= 4.5:1
         assertTrue(FloatingThemeConfig.contrastRatio(StatusGreen, LightSurface) >= 4.5f)
@@ -136,7 +132,7 @@ class ThemeAndPreferencesTest {
     }
 
     @Test
-    fun themeMode_syncsToFloatingFastConfig_andSeedsSettingsViewModelInitialState() = runBlocking {
+    fun themeMode_andFreezeHistoryEnabled_syncToFloatingFastConfig_andSettingsViewModel() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = AppDatabase.getInstance(context)
         val repo = UserPreferencesRepository(context)
@@ -144,12 +140,18 @@ class ThemeAndPreferencesTest {
         repo.updateThemeMode("DARK")
         assertEquals("DARK", FloatingFastConfig.get(context).themeMode)
 
+        repo.updateFreezeHistoryEnabled(false)
+        assertFalse(FloatingFastConfig.get(context).freezeHistoryEnabled)
+        repo.updateFreezeHistoryEnabled(true)
+        assertTrue(FloatingFastConfig.get(context).freezeHistoryEnabled)
+
         val settingsVm = SettingsViewModel(context, repo, db.freezeHistoryDao())
         assertEquals("DARK", settingsVm.uiState.value.userSettings.themeMode)
 
         // Ensure context-free SettingsViewModel methods execute cleanly
         settingsVm.loadInitialState()
         settingsVm.checkBatteryOptimization()
+        settingsVm.createPinnedFolderShortcut()
         delay(50L)
         assertFalse(settingsVm.uiState.value.isOperationInProgress)
     }

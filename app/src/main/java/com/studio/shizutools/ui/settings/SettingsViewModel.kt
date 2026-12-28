@@ -13,6 +13,7 @@ import com.studio.shizutools.data.db.FreezeHistoryEntity
 import com.studio.shizutools.data.preferences.UserPreferencesRepository
 import com.studio.shizutools.data.preferences.UserSettings
 import com.studio.shizutools.util.FloatingFastConfig
+import com.studio.shizutools.util.ShortcutHelper
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -210,10 +211,20 @@ class SettingsViewModel(
         }
     }
 
+    fun setFreezeHistoryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updateFreezeHistoryEnabled(enabled)
+        }
+    }
+
     fun clearFreezeHistory() {
         viewModelScope.launch {
             freezeHistoryDao.clearHistory()
         }
+    }
+
+    fun createPinnedFolderShortcut(): Boolean {
+        return ShortcutHelper.createPinnedFolderShortcut(appContext)
     }
 
     fun setFloatingThemePreset(presetId: String) {
