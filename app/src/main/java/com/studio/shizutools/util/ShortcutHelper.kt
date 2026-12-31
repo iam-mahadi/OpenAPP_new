@@ -76,7 +76,7 @@ object ShortcutHelper {
         val appIconCompat = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
         val appTitle = context.getString(R.string.app_name)
 
-        val shortcutInfo = ShortcutInfoCompat.Builder(context, "shortcut_pinned_folder_openapp_v9")
+        val shortcutInfo = ShortcutInfoCompat.Builder(context, "shortcut_pinned_folder_openapp_v11")
             .setShortLabel(appTitle)
             .setLongLabel(appTitle)
             .setIcon(appIconCompat)
